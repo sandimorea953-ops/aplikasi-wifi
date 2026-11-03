@@ -239,8 +239,9 @@ OK (TOTAL TESTS: 79, FAILURES: 0, ERRORS: 0)
 ## 11. LIVE_TEST_STATUS
 
 - Status: `READY_FOR_INTERACTIVE_LIVE_TEST`
-- Sistem backend port `8792` dan Cloudflare Tunnel HTTPS (`https://pizza-cake-resist-alias.trycloudflare.com`) aktif.
-- Webhook API.CO.ID ID `cmvxo1zx2t39jjk9geiifegm2` aktif dan terhubung langsung ke URL tunnel.
+- Sistem backend port `8792` dan Cloudflare Tunnel HTTPS (`https://affiliate-understand-humor-example.trycloudflare.com`) aktif.
+- Webhook Ingress URL: `https://affiliate-understand-humor-example.trycloudflare.com/webhooks/api-co-id/native`.
+- Webhook API.CO.ID ID `cmvxo1zx2t39jjk9geiifegm2` (`BiConnect-Native-Interactive`) di CRM disinkronkan ke URL tunnel aktif.
 - Kuota outbound aman (`max_pilot_outbound = 3` diterapkan ketat).
 - DOKU Sandbox & Ruijie Read-Only / Mock tetap aktif.
 - **Tindakan selanjutnya**: Menunggu persetujuan eksplisit pemilik (Owner Approval) untuk mengirimkan pesan uji coba nyata (Halo / Tombol Interaktif) ke nomor WhatsApp `+6285121114667`.
