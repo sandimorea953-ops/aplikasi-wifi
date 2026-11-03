@@ -36,7 +36,7 @@ from app.integrations.whatsapp.channel_registry import sender_lease
 
 logger = logging.getLogger("biconnect.api_co_id_webhook")
 
-router = APIRouter(tags=["API.CO.ID Webhook"])
+router = APIRouter(tags=["API.CO.ID Webhook"], include_in_schema=False)
 
 _ROOT = Path(__file__).resolve().parents[3]
 _AUDIT_LOG_FILE = _ROOT / ".private" / "api_co_id_live_audit.jsonl"
@@ -201,27 +201,56 @@ def process_api_co_id_webhook(
     raw_type = raw.get("type") or data.get("message_type") or "text"
     raw_text = ""
     selected_id = ""
+    selected_title = ""
+    reply_kind = None
 
-    if raw_type == "text":
+    # Check for interactive payload in various envelope structures (Meta raw or API.CO.ID data)
+    interactive_obj = None
+    if isinstance(raw.get("interactive"), dict):
+        interactive_obj = raw["interactive"]
+    elif isinstance(data.get("interactive"), dict):
+        interactive_obj = data["interactive"]
+
+    if interactive_obj:
+        reply_kind = interactive_obj.get("type")
+        if reply_kind == "list_reply":
+            reply_data = interactive_obj.get("list_reply") or {}
+            selected_id = str(reply_data.get("id") or "").strip()
+            selected_title = str(reply_data.get("title") or "").strip()
+        elif reply_kind == "button_reply":
+            reply_data = interactive_obj.get("button_reply") or {}
+            selected_id = str(reply_data.get("id") or "").strip()
+            selected_title = str(reply_data.get("title") or "").strip()
+    elif isinstance(data.get("list_reply"), dict):
+        reply_kind = "list_reply"
+        selected_id = str(data["list_reply"].get("id") or "").strip()
+        selected_title = str(data["list_reply"].get("title") or "").strip()
+    elif isinstance(data.get("button_reply"), dict):
+        reply_kind = "button_reply"
+        selected_id = str(data["button_reply"].get("id") or "").strip()
+        selected_title = str(data["button_reply"].get("title") or "").strip()
+
+    # Extract context ID (parent message replied to)
+    context = raw.get("context") if isinstance(raw.get("context"), dict) else {}
+    context_id = context.get("id") or data.get("context_id")
+
+    if selected_id:
+        raw_text = selected_title or data.get("content") or ""
+    elif raw_type == "text":
         text_obj = raw.get("text")
         if isinstance(text_obj, dict):
             raw_text = text_obj.get("body", "")
         else:
             raw_text = data.get("content", "")
-    elif raw_type == "interactive":
-        interactive = raw.get("interactive") or {}
-        reply_kind = interactive.get("type")
-        if reply_kind in ("list_reply", "button_reply"):
-            reply_obj = interactive.get(reply_kind) or {}
-            selected_id = reply_obj.get("id", "")
-            raw_text = reply_obj.get("title", "")
     else:
         raw_text = data.get("content", "")
 
     _audit_log("FSM_ROUTE", "INBOUND_MESSAGE_PROCESSING", {
         "wamid_hash": wamid_hash,
         "sender": _mask_phone(clean_customer),
-        "kind": raw_type,
+        "kind": reply_kind or raw_type,
+        "selected_id": selected_id or "NONE",
+        "context_id": _hash_id(context_id),
     }, corr_id=corr_id)
 
     # 6. Process through CustomerSessionRouter
@@ -230,17 +259,20 @@ def process_api_co_id_webhook(
         text=raw_text,
         selected_id=selected_id,
     )
+    interactive_payload = session_router.get_current_interactive()
 
     _audit_log("FSM_ROUTE", "FSM_ROUTER_RESULT", {
         "wamid_hash": wamid_hash,
         "reply_phase": reply_phase,
+        "has_interactive": bool(interactive_payload),
+        "interactive_type": interactive_payload.get("type") if interactive_payload else None,
         "reply_length": len(reply_text) if reply_text else 0,
         "new_state": new_state,
     }, corr_id=corr_id, error_code=200)
 
     # 7. Outbound Response Handling
     outbound_status = "NOT_ATTEMPTED"
-    if reply_text:
+    if reply_text or interactive_payload:
         # Check recipient allowlist (if configured)
         allowed_recipient = settings.api_co_id_test_recipient.get_secret_value() if settings.api_co_id_test_recipient else None
         if allowed_recipient and clean_customer != re.sub(r"\D", "", allowed_recipient):
@@ -270,6 +302,7 @@ def process_api_co_id_webhook(
                     "event": event,
                     "wamid_hash": wamid_hash,
                     "reply_phase": reply_phase,
+                    "interactive_type": interactive_payload.get("type") if interactive_payload else None,
                     "outbound_status": "BUDGET_EXHAUSTED",
                 }
 
@@ -287,33 +320,73 @@ def process_api_co_id_webhook(
                 try:
                     with sender_lease(re.sub(r"\D", "", sender_e164), exclusive_host=True, provider="API_CO_ID"):
                         with httpx.Client(timeout=8.0, follow_redirects=False, trust_env=False) as client:
-                            resp = client.post(
-                                "https://chat.api.co.id/api/v1/public/messages/send",
-                                headers={"Authorization": f"Bearer {api_key}"},
-                                json={
+                            interactive_success = False
+
+                            # 1. Attempt Native Interactive Send if interactive_payload is present
+                            if interactive_payload:
+                                interactive_body = {
+                                    "phone_number": clean_customer,
+                                    "channel": "whatsapp",
+                                    "message_type": "interactive",
+                                    "whatsapp_phone_number_id": phone_id,
+                                    "interactive": interactive_payload,
+                                }
+                                resp = client.post(
+                                    "https://chat.api.co.id/api/v1/public/messages/send",
+                                    headers={"Authorization": f"Bearer {api_key}"},
+                                    json=interactive_body,
+                                )
+                                if resp.status_code == 200 and resp.json().get("success"):
+                                    outbound_mid = resp.json().get("data", {}).get("message_id")
+                                    _total_outbound_sent += 1
+                                    interactive_success = True
+                                    outbound_status = "SENT_INTERACTIVE"
+                                    _audit_log("OUTBOUND_DISPATCH", "OUTBOUND_INTERACTIVE_SENT", {
+                                        "wamid_hash": wamid_hash,
+                                        "outbound_message_id": outbound_mid,
+                                        "interactive_type": interactive_payload.get("type"),
+                                        "recipient": _mask_phone(clean_customer),
+                                        "sent_count": _total_outbound_sent,
+                                    }, corr_id=corr_id, error_code=200)
+                                else:
+                                    _audit_log("OUTBOUND_DISPATCH", "OUTBOUND_INTERACTIVE_FAILED", {
+                                        "wamid_hash": wamid_hash,
+                                        "status_code": resp.status_code,
+                                        "response_text": resp.text[:500] if hasattr(resp, "text") else "NONE",
+                                        "interactive_type": interactive_payload.get("type"),
+                                    }, corr_id=corr_id, error_code=resp.status_code)
+
+                            # 2. Controlled Text Fallback if interactive was not attempted or failed
+                            if not interactive_success and reply_text:
+                                fallback_body = {
                                     "phone_number": clean_customer,
                                     "channel": "whatsapp",
                                     "message_type": "text",
                                     "content": reply_text,
                                     "whatsapp_phone_number_id": phone_id,
-                                },
-                            )
-                        if resp.status_code == 200 and resp.json().get("success"):
-                            outbound_mid = resp.json().get("data", {}).get("message_id")
-                            _total_outbound_sent += 1
-                            _audit_log("OUTBOUND_DISPATCH", "OUTBOUND_MESSAGE_SENT", {
-                                "wamid_hash": wamid_hash,
-                                "outbound_message_id": outbound_mid,
-                                "recipient": _mask_phone(clean_customer),
-                                "sent_count": _total_outbound_sent,
-                            }, corr_id=corr_id, error_code=200)
-                            outbound_status = "SENT"
-                        else:
-                            _audit_log("OUTBOUND_DISPATCH", "OUTBOUND_DISPATCH_FAILED", {
-                                "wamid_hash": wamid_hash,
-                                "status_code": resp.status_code,
-                            }, corr_id=corr_id, error_code=resp.status_code)
-                            outbound_status = f"FAILED_{resp.status_code}"
+                                }
+                                resp_fb = client.post(
+                                    "https://chat.api.co.id/api/v1/public/messages/send",
+                                    headers={"Authorization": f"Bearer {api_key}"},
+                                    json=fallback_body,
+                                )
+                                if resp_fb.status_code == 200 and resp_fb.json().get("success"):
+                                    outbound_mid = resp_fb.json().get("data", {}).get("message_id")
+                                    _total_outbound_sent += 1
+                                    outbound_status = "SENT_TEXT_FALLBACK" if interactive_payload else "SENT_TEXT"
+                                    _audit_log("OUTBOUND_DISPATCH", "OUTBOUND_TEXT_FALLBACK_SENT" if interactive_payload else "OUTBOUND_TEXT_SENT", {
+                                        "wamid_hash": wamid_hash,
+                                        "outbound_message_id": outbound_mid,
+                                        "recipient": _mask_phone(clean_customer),
+                                        "sent_count": _total_outbound_sent,
+                                    }, corr_id=corr_id, error_code=200)
+                                else:
+                                    _audit_log("OUTBOUND_DISPATCH", "OUTBOUND_DISPATCH_FAILED", {
+                                        "wamid_hash": wamid_hash,
+                                        "status_code": resp_fb.status_code,
+                                        "response_text": resp_fb.text[:500] if hasattr(resp_fb, "text") else "NONE",
+                                    }, corr_id=corr_id, error_code=resp_fb.status_code)
+                                    outbound_status = f"FAILED_{resp_fb.status_code}"
                 except Exception as exc:
                     _audit_log("OUTBOUND_DISPATCH", "OUTBOUND_EXCEPTION", {
                         "wamid_hash": wamid_hash,
@@ -326,6 +399,7 @@ def process_api_co_id_webhook(
                 "wamid_hash": wamid_hash,
                 "recipient": _mask_phone(clean_customer),
                 "reply_phase": reply_phase,
+                "interactive_type": interactive_payload.get("type") if interactive_payload else None,
                 "mode": settings.api_co_id_mode,
             }, corr_id=corr_id, error_code=200)
             outbound_status = "MOCK_DISPATCHED"
@@ -335,6 +409,7 @@ def process_api_co_id_webhook(
         "event": event,
         "wamid_hash": wamid_hash,
         "reply_phase": reply_phase,
+        "interactive_type": interactive_payload.get("type") if interactive_payload else None,
         "outbound_status": outbound_status,
     }
 

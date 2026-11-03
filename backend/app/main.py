@@ -104,10 +104,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     bot_app.include_router(runtime_router)
     from app.api.meta_webhook import router as meta_webhook_router
     application.include_router(meta_webhook_router)
-    bot_app.include_router(meta_webhook_router)
     from app.api.api_co_id_webhook import router as api_co_id_webhook_router
     application.include_router(api_co_id_webhook_router)
-    bot_app.include_router(api_co_id_webhook_router)
     bot_app.middleware("http")(admin_headers)
     bot_app.exception_handler(RequestValidationError)(admin_validation_error)
     application.mount("/bot",bot_app)

@@ -36,7 +36,7 @@ from app.services.customer_router import CustomerSessionRouter
 
 logger = logging.getLogger("biconnect.meta_webhook")
 
-router = APIRouter(tags=["Meta Webhook"])
+router = APIRouter(tags=["Meta Webhook"], include_in_schema=False)
 
 _ROOT = Path(__file__).resolve().parents[3]
 _AUDIT_LOG_FILE = _ROOT / ".private" / "meta_live_pilot_audit.jsonl"

@@ -73,11 +73,48 @@ class ViewResponse(Strict):
 
 def validate_wire(payload):return WIRE.validate_python(payload).model_dump(exclude_none=True)
 
-def list_message(body,rows,button='Daftar Menu',header='BiConnect'):
-    return validate_wire({'type':'list','header':{'type':'text','text':header},'body':{'text':body},
-        'footer':{'text':'SIMULASI — bukan voucher Wi-Fi nyata'},
-        'action':{'button':button,'sections':[{'title':'Pilihan','rows':rows}]}})
+def list_message(
+    body: str,
+    rows: list[dict],
+    button: str = 'Lihat Menu',
+    header: str | None = 'BiConnect WiFi',
+    section_title: str = 'Layanan BiConnect',
+    footer: str | None = None,
+):
+    msg: dict = {
+        'type': 'list',
+        'body': {'text': body},
+        'action': {
+            'button': button,
+            'sections': [{'title': section_title, 'rows': rows}],
+        },
+    }
+    if header:
+        msg['header'] = {'type': 'text', 'text': header}
+    if footer:
+        msg['footer'] = {'text': footer}
+    return validate_wire(msg)
 
-def buttons_message(body,buttons):
-    return validate_wire({'type':'button','body':{'text':body},'footer':{'text':'SIMULASI — tidak ada transaksi nyata'},
-        'action':{'buttons':[{'type':'reply','reply':{'id':identifier,'title':title}} for identifier,title in buttons]}})
+def buttons_message(
+    body: str,
+    buttons: list[tuple[str, str] | dict],
+    header: str | None = None,
+    footer: str | None = None,
+):
+    formatted_buttons = []
+    for item in buttons:
+        if isinstance(item, tuple):
+            identifier, title = item
+            formatted_buttons.append({'type': 'reply', 'reply': {'id': identifier, 'title': title}})
+        elif isinstance(item, dict):
+            formatted_buttons.append(item)
+    msg: dict = {
+        'type': 'button',
+        'body': {'text': body},
+        'action': {'buttons': formatted_buttons},
+    }
+    if header:
+        msg['header'] = {'type': 'text', 'text': header}
+    if footer:
+        msg['footer'] = {'text': footer}
+    return validate_wire(msg)

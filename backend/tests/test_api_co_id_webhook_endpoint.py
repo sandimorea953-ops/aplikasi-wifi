@@ -2,7 +2,12 @@
 import hashlib
 import hmac
 import json
+from pathlib import Path
+import sys
 import unittest
+
+BACKEND = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(BACKEND))
 
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
