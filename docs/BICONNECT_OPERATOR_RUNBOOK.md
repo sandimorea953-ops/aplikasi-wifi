@@ -81,3 +81,37 @@ Set-Location .\backend
 ```
 
 This uses isolated PostgreSQL schemas, owned runtime ports and fake providers. No real pairing or external payment test is implied by PASS.
+
+---
+
+## Live Pilot & WhatsApp Webhook Ingress (API.CO.ID)
+
+### 1. Ingress Tunnel & Backend Startup
+Start the backend daemon and Cloudflare HTTPS tunnel:
+
+```powershell
+.\backend\.venv\Scripts\python.exe -u .\backend\scripts\run_meta_tunnel.py start --timeout 86400
+```
+
+This boots:
+- FastAPI backend on port 8792.
+- Cloudflare quick tunnel (e.g. `https://<subdomain>.trycloudflare.com`).
+- Automatic public verification probes (GET handshake, invalid token 403, missing signature 403, bad signature 403, valid signature 200).
+- Records state to `.private/meta_public_webhook_status.json`.
+
+### 2. CRM Webhook URL Sync
+In the API.CO.ID CRM Dashboard (`https://crm.api.co.id`):
+- Locate webhook `BiConnect-Native-Interactive` (ID: `cmvxo1zx2t39jjk9geiifegm2`).
+- Set Callback URL to: `https://<subdomain>.trycloudflare.com/webhooks/api-co-id/native`.
+- Ensure Status is **Active** (`is_active: True`) and event is `message.received`.
+- Ensure legacy webhook `BiConnect-FastAPI-Webhook` (`cmvuwulte8cpyjk9g7ublj3x0`) remains **Disabled**.
+
+### 3. Verification & Live "Halo" Test
+- Verify readiness:
+  ```powershell
+  .\backend\.venv\Scripts\python.exe .\backend\scripts\biconnect_verify.py
+  ```
+- Send "Halo" from authorized tester number `62895618314660` to WhatsApp Business number `+6285121114667`.
+- The backend verifies HMAC-SHA256, deduplicates the WAMID, invokes `CustomerSessionRouter`, and returns the 8-Service Main Menu via API.CO.ID REST API.
+- Monitor audit logs in `.private/api_co_id_live_audit.jsonl`.
+

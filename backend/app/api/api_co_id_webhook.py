@@ -257,6 +257,22 @@ def process_api_co_id_webhook(
 
         # Check mode: PILOT vs MOCK
         if settings.api_co_id_mode == "PILOT":
+            # Hard limit: maximum 3 real outbound replies for pilot safety
+            max_pilot_outbound = 3
+            if _total_outbound_sent >= max_pilot_outbound:
+                _audit_log("OUTBOUND_DISPATCH", "OUTBOUND_BLOCKED_BUDGET", {
+                    "wamid_hash": wamid_hash,
+                    "sent": _total_outbound_sent,
+                    "max_allowed": max_pilot_outbound,
+                }, corr_id=corr_id, error_code="BUDGET_EXHAUSTED")
+                return {
+                    "status": "ok",
+                    "event": event,
+                    "wamid_hash": wamid_hash,
+                    "reply_phase": reply_phase,
+                    "outbound_status": "BUDGET_EXHAUSTED",
+                }
+
             # Real send via API.CO.ID HTTP API
             sender_e164 = settings.api_co_id_sender_e164.get_secret_value() if settings.api_co_id_sender_e164 else None
             api_key = settings.api_co_id_api_key.get_secret_value() if settings.api_co_id_api_key else None
