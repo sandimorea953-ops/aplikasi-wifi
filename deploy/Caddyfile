@@ -1,0 +1,75 @@
+# ==============================================================================
+# BiConnect Production Caddyfile - Automatic TLS & Security Headers
+# Integrated: FastAPI Backend + Webhook Engine + Admin Dashboard + Public Web
+# ==============================================================================
+
+{
+    admin off
+    email {$ACME_EMAIL:admin@biconnect.id}
+    log {
+        output stdout
+        format json
+        level INFO
+    }
+}
+
+{$BICONNECT_DOMAIN:localhost} {
+    # Strong TLS Configuration
+    protocols tls1.2 tls1.3
+    ciphers TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384 TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384 TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256 TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256
+
+    # Security Headers
+    header {
+        Strict-Transport-Security "max-age=63072000; includeSubDomains; preload"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        X-XSS-Protection "1; mode=block"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
+        Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data:; connect-src 'self'; object-src 'none'; frame-ancestors 'none';"
+        -Server
+    }
+
+    # Compress responses (gzip & zstd)
+    encode zstd gzip
+
+    # Healthcheck bypass
+    handle /health {
+        reverse_proxy backend:8000 {
+            header_up Host {host}
+            header_up X-Real-IP {remote_host}
+            header_up X-Forwarded-For {remote_host}
+            header_up X-Forwarded-Proto {scheme}
+        }
+    }
+
+    # Backend API, Webhooks, Bot, and Payments Reverse Proxy
+    @backend_routes path /api/* /bot/* /webhooks/* /webhook/* /payments/* /doku/* /ruijie/* /orders/* /packages* /docs* /openapi.json*
+    handle @backend_routes {
+        reverse_proxy backend:8000 {
+            header_up Host {host}
+            header_up X-Real-IP {remote_host}
+            header_up X-Forwarded-For {remote_host}
+            header_up X-Forwarded-Proto {scheme}
+
+            transport http {
+                response_header_timeout 30s
+                dial_timeout 5s
+            }
+        }
+    }
+
+    # Admin Dashboard (SPA Routing)
+    handle_path /admin* {
+        root * /srv/admin
+        file_server
+        try_files {path} /index.html
+    }
+
+    # Public Web & Customer Portal (SPA / Static Landing)
+    handle {
+        root * /srv/public
+        file_server
+        try_files {path} /index.html
+    }
+}

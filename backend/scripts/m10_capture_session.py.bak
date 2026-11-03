@@ -1,0 +1,207 @@
+"""BiConnect M10: operator-authorized, inbound-only capture session.
+
+Usage:
+  python backend/scripts/m10_capture_session.py start
+  python backend/scripts/m10_capture_session.py report
+  python backend/scripts/m10_capture_session.py stop
+
+This helper does not send WhatsApp, change provider webhooks, create tunnels,
+or touch Ruijie or payments. The provider webhook MUST be disabled manually.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import hmac
+import json
+import os
+import socket
+import subprocess
+import sys
+import uuid
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+BACKEND = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(BACKEND))
+ENV_FILE = BACKEND / '.env'
+PRIVATE = BACKEND / '.private'
+PERMIT = PRIVATE / 'm10-capture-current-permit.json'
+STOP_FILE = PRIVATE / 'api-co-id-native-webhook.stop'
+OLD_OPERATOR_STOP = PRIVATE / 'native-webhook-operator' / 'stop.request'
+INBOX = PRIVATE / 'api-co-id-native-webhook.sqlite'
+OWNER_APPROVAL = 'CHATGPT_CONVERSATION_2026-11-02T04-54-27Z_CAPTURE_ONLY'
+MAX_SECONDS = 1100  # 18 min 20 s; upper limit is 20 minutes.
+
+
+def output(**data):
+    print(json.dumps(data, ensure_ascii=False, indent=2), flush=True)
+
+
+def port_open():
+    with socket.socket() as s:
+        s.settimeout(0.5)
+        return s.connect_ex(('127.0.0.1', 8792)) == 0
+
+
+def settings(env_override=None):
+    from app.core.config import Settings
+    return Settings(_env_file=ENV_FILE, **(env_override or {}))
+
+
+def prerequisites(config):
+    if not ENV_FILE.is_file():
+        raise RuntimeError('MISSING_BACKEND_ENV')
+    if not config.api_co_id_webhook_secret:
+        raise RuntimeError('WEBHOOK_SIGNING_SECRET_MISSING')
+    if not config.api_co_id_queue_key:
+        raise RuntimeError('ENCRYPTION_KEY_MISSING')
+    if not config.api_co_id_sender_e164 or not config.api_co_id_test_recipient or not config.api_co_id_phone_number_id:
+        raise RuntimeError('SENDER_OR_TESTER_CONFIGURATION_MISSING')
+    if config.environment != 'development' or config.api_co_id_mode != 'MOCK':
+        raise RuntimeError('SENDER_OR_ENVIRONMENT_NOT_ISOLATED')
+    if config.api_co_id_polling_mode != 'OFF' or config.api_co_id_native_enabled:
+        raise RuntimeError('OTHER_REAL_RESPONDER_MAY_BE_ENABLED')
+    if config.api_co_id_native_webhook_mode != 'CAPTURE':
+        raise RuntimeError('INTERNAL_CAPTURE_OVERRIDE_MISSING')
+    if config.ruijie_mode != 'mock' or config.ruijie_production_enabled:
+        raise RuntimeError('RUIJIE_WRITE_GUARD_MISSING')
+    if STOP_FILE.exists() or OLD_OPERATOR_STOP.exists():
+        raise RuntimeError('STOP_MARKER_PRESENT_DO_NOT_REMOVE_WITHOUT_REVIEW')
+    if port_open():
+        raise RuntimeError('PORT_8792_BUSY_STOP_STANDBY_FIRST')
+    from cryptography.fernet import Fernet
+    Fernet(config.api_co_id_queue_key.get_secret_value().encode())
+
+
+def start():
+    if not ENV_FILE.exists():
+        raise RuntimeError('BACKEND_ENV_MISSING')
+    if not sys.stdin.isatty():
+        raise RuntimeError('INTERACTIVE_LOCAL_OWNER_CONFIRMATION_REQUIRED')
+    print('BiConnect M10 — CAPTURE ONLY (no outbound, no commerce)')
+    print('Syarat: nomor penguji benar-benar telah menyetujui satu sesi INBOUND hari ini.')
+    print('Batasi satu sesi hingga 18 menit 20 detik atau maksimal 10 sampel.')
+    print('Webhook CRM harus Disabled sebelum mulai dan dinonaktifkan lagi setelah selesai.')
+    confirm = input('Jika Anda mengonfirmasi izin penguji yang berlaku untuk sesi ini, ketik IZINKAN CAPTURE: ').strip()
+    if confirm != 'IZINKAN CAPTURE':
+        raise RuntimeError('TESTER_CONSENT_NOT_ATTESTED')
+
+    # Inherit existing secrets from the private backend/.env without rewriting it.
+    # The three session switches live only in this Python process/its child.
+    nonce = uuid.uuid4().hex[:12]
+    now = datetime.now(timezone.utc)
+    approval = f'{OWNER_APPROVAL}_{nonce}'
+    consent = f'OPERATOR_ATTESTED_TESTER_CONSENT_{now:%Y%m%dT%H%M%SZ}_{nonce}'
+    overrides = {
+        'BICONNECT_API_CO_ID_NATIVE_WEBHOOK_MODE': 'CAPTURE',
+        'BICONNECT_API_CO_ID_APPROVAL_REFERENCE': approval,
+        'BICONNECT_API_CO_ID_CONSENT_REFERENCE': consent,
+    }
+    child_env = os.environ.copy()
+    child_env.update(overrides)
+    from app.core.config import Settings
+    # Force the exact approved values here, even if user machine has unrelated
+    # BICONNECT_* process variables. Launcher child receives the same values.
+    config = Settings(_env_file=ENV_FILE, api_co_id_native_webhook_mode='CAPTURE',
+                      api_co_id_approval_reference=approval,
+                      api_co_id_consent_reference=consent)
+    prerequisites(config)
+    permit_data = {
+        'id': str(uuid.uuid4()),
+        'scope': 'NATIVE_INTERACTIVE_INFORMATION_ONLY',
+        'starts_at': now.isoformat(),
+        'expires_at': (now + timedelta(seconds=MAX_SECONDS)).isoformat(),
+        'max_outbound': 8,   # Existing frozen model constant; CAPTURE never sends.
+        'sender': config.api_co_id_sender_e164.get_secret_value(),
+        'recipient': config.api_co_id_test_recipient.get_secret_value(),
+        'phone_id': config.api_co_id_phone_number_id,
+        'approval_reference': approval,
+        'consent_reference': consent,
+    }
+    canonical = json.dumps(permit_data, sort_keys=True, separators=(',', ':')).encode()
+    signature = hmac.new(config.api_co_id_queue_key.get_secret_value().encode(),
+                         b'native-permit-v1:' + canonical, hashlib.sha256).hexdigest()
+    record = {'permit': permit_data, 'signature': signature}
+    from app.integrations.whatsapp.api_co_id_native_pilot import NativePermit, validate_permit
+    validate_permit(config, NativePermit.model_validate(permit_data))
+    PRIVATE.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if PERMIT.exists():
+        raise RuntimeError('OLD_PERMIT_EXISTS_REVIEW_BEFORE_NEW_SESSION')
+    # Contains telephone numbers; never share or commit the private permit.
+    with PERMIT.open('x', encoding='utf-8') as f:
+        json.dump(record, f, sort_keys=True, separators=(',', ':'))
+    try:
+        os.chmod(PERMIT, 0o600)
+    except OSError:
+        pass
+    from app.integrations.whatsapp.api_co_id_native_pilot import load_permit
+    load_permit(PERMIT, config)
+    output(status='CAPTURE_SESSION_APPROVED_LOCALLY',
+           approval_id=approval, consent_type='OPERATOR_ATTESTATION_NOT_PROVIDER_VERIFICATION',
+           mode='CAPTURE', outbound=0, max_samples=10,
+           duration_seconds=MAX_SECONDS, stop_file=str(STOP_FILE),
+           permit_path=str(PERMIT),
+           next='KEEP_THIS_TERMINAL_OPEN; CHECK_LOCAL_403; THEN_ENABLE_ONLY_NEW_WEBHOOK_IN_CRM')
+    cmd = [sys.executable, str(BACKEND / 'scripts' / 'run_api_co_id_native_webhook.py'),
+           '--capture', '--approve-ingress', '--permit', str(PERMIT),
+           '--run-seconds', str(MAX_SECONDS), '--port', '8792',
+           '--stop-file', str(STOP_FILE)]
+    try:
+        result = subprocess.run(cmd, cwd=BACKEND, env=child_env, check=False)
+        record = {
+            'status': 'CAPTURE_RECEIVER_EXITED',
+            'exit_code': result.returncode,
+            'finished_at': datetime.now(timezone.utc).isoformat(),
+        }
+        (PRIVATE / 'm10_capture_last_exit.json').write_text(
+            json.dumps(record), encoding='utf-8'
+        )
+        output(**record)
+        return result.returncode
+    finally:
+        # Prevent reuse of this receiver after the bounded session.
+        STOP_FILE.write_text('CAPTURE_SESSION_COMPLETED_OR_INTERRUPTED\n', encoding='utf-8')
+        output(status='LOCAL_CAPTURE_STOP_MARKER_WRITTEN',
+               provider_webhook='MANUALLY_DISABLE_BICONNECT_NATIVE_INTERACTIVE_NOW',
+               cloudflared='STOP_OWNED_TUNNEL_AFTER_PROVIDER_DISABLED',
+               sample_report='python backend/scripts/m10_capture_session.py report')
+
+
+def report():
+    if not INBOX.is_file():
+        output(status='NO_CAPTURE_DATABASE', samples=0)
+        return 0
+    from app.integrations.whatsapp.api_co_id_native_webhook import capture_shape_report
+    output(**capture_shape_report(INBOX, settings()))
+    return 0
+
+
+def stop():
+    PRIVATE.mkdir(parents=True, exist_ok=True)
+    STOP_FILE.write_text('OPERATOR_REQUESTED_CAPTURE_STOP\n', encoding='utf-8')
+    output(status='LOCAL_STOP_REQUESTED',
+           provider_webhook='MANUALLY_DISABLE_NEW_WEBHOOK_IN_CRM',
+           tunnel='STOP_THE_OWNED_CLOUDFLARED_PROCESS')
+    return 0
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('command', choices=('start', 'report', 'stop'))
+    choice = parser.parse_args().command
+    try:
+        return {'start': start, 'report': report, 'stop': stop}[choice]() or 0
+    except KeyboardInterrupt:
+        output(status='INTERRUPTED', action='CHECK_CRM_WEBHOOK_DISABLED')
+        return 130
+    except Exception as exc:
+        # Only an exception *type* and a whitelisted constant error code.
+        # Never echo config, env, permit, raw payload or SDK exceptions.
+        known = str(exc) if isinstance(exc, RuntimeError) else 'CHECK_LOCAL_CONFIG_PERMIT_AND_PORT'
+        output(status='BLOCKED', reason=known, error_type=type(exc).__name__, outbound=0)
+        return 2
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

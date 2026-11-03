@@ -1,0 +1,1 @@
+{"evidence":"META_INNER_SCHEMA_AND_OPERATOR_REPORTED_SUPPORT_NOT_CAPTURED_API_CO_ID_ENVELOPE","message":{"from":"6280000000000","id":"wamid.fixture.inbound-list","timestamp":"1793404800","type":"interactive","context":{"id":"wamid.fixture.previous-outbound"},"interactive":{"type":"list_reply","list_reply":{"id":"ni.CONTEXT.menu_packages","title":"Label is not an identifier"}}}}

@@ -1,0 +1,117 @@
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+
+from app.api.routes import router
+from app.core.config import Settings, get_settings
+from app.api.orders import router as orders_router
+from app.db.session import configure_database
+from app.api.payments import router as payments_router
+from app.api.doku import router as doku_router
+from app.api.ruijie_mock import router as ruijie_router
+from app.api.admin import router as admin_router
+from app.core.admin_auth import AdminAuthLimiter
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from fastapi.middleware.cors import CORSMiddleware
+from urllib.parse import urlsplit
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    config = settings if settings is not None else get_settings()
+
+    @asynccontextmanager
+    async def lifespan(application):
+        yield
+        engine = getattr(application.state, "db_engine", None)
+        if engine is not None:
+            engine.dispose()
+
+    application = FastAPI(title=config.app_name, version="0.3.0", docs_url="/docs", lifespan=lifespan,
+                          description="Order API. Midtrans: /payments/docs. DOKU simulator: /doku/docs. Ruijie mock: /ruijie/docs")
+    application.state.settings = config
+    configure_database(application, config)
+    application.include_router(router)
+    application.include_router(orders_router)
+    payments = FastAPI(title="BiConnect QRIS Sandbox", version="0.3.0")
+    payments.state = application.state
+    payments.include_router(payments_router)
+    application.mount("/payments", payments)
+    doku = FastAPI(title="BiConnect DOKU local simulator and Sandbox foundations", version="0.1.0")
+    doku.state = application.state
+    doku.include_router(doku_router)
+    application.mount("/doku", doku)
+    ruijie = FastAPI(title="BiConnect Ruijie mock vouchers - no active hotspot access", version="0.1.0")
+    ruijie.state = application.state
+    ruijie.include_router(ruijie_router)
+    application.mount("/ruijie", ruijie)
+    admin = FastAPI(title="BiConnect private read-only admin", docs_url=None, redoc_url=None, openapi_url=None)
+    admin.state = application.state
+    admin.state.admin_auth_limiter = AdminAuthLimiter()
+    origins = config.admin_allowed_origins
+    for origin in origins:
+        parsed = urlsplit(origin)
+        if (parsed.scheme not in ("http", "https") or not parsed.netloc or parsed.username or parsed.password
+                or parsed.path not in ("", "/") or parsed.query or parsed.fragment or "*" in origin):
+            raise ValueError("Admin CORS origins must be explicit HTTP(S) origins")
+    if origins:
+        admin.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=["GET"], allow_headers=["Authorization"], allow_credentials=False)
+
+    @admin.middleware("http")
+    async def admin_headers(request, call_next):
+        response = await call_next(request)
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["Pragma"] = "no-cache"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        return response
+
+    @admin.exception_handler(RequestValidationError)
+    async def admin_validation_error(request, error):
+        return JSONResponse(status_code=422, content={"detail": "Invalid admin filter or pagination"})
+
+    admin.include_router(admin_router)
+    from app.api.voucher_operations import admin_router as operations_admin_router
+    admin.include_router(operations_admin_router)
+    from app.api.m7 import admin_router as m7_admin_router,router as m7_router
+    admin.include_router(m7_admin_router)
+    from app.api.mac_requests import admin_router as mac_admin_router, router as mac_router
+    admin.include_router(mac_admin_router)
+    from app.api.communications import router as communications_router
+    admin.include_router(communications_router)
+    from app.api.interactive_admin import router as interactive_admin_router
+    admin.include_router(interactive_admin_router)
+    application.mount("/admin", admin)
+    from app.api.bot import router as bot_router
+    bot_app = FastAPI(title="BiConnect local bot simulator",docs_url=None,redoc_url=None,openapi_url=None)
+    bot_app.state=application.state
+    bot_app.state.bot_auth_limiter=AdminAuthLimiter()
+    bot_app.include_router(bot_router)
+    from app.api.interactive import router as interactive_router
+    bot_app.include_router(interactive_router)
+    from app.api.session_recovery import router as recovery_router
+    bot_app.include_router(recovery_router)
+    bot_app.include_router(mac_router)
+    from app.api.bridge import router as bridge_router
+    bot_app.include_router(bridge_router)
+    from app.api.voucher_purchase import router as voucher_purchase_router
+    bot_app.include_router(voucher_purchase_router)
+    from app.api.voucher_operations import router as operations_router
+    bot_app.include_router(operations_router)
+    from app.api.meta_fake import router as meta_fake_router
+    bot_app.include_router(meta_fake_router)
+    bot_app.include_router(m7_router)
+    from app.api.runtime import router as runtime_router
+    bot_app.include_router(runtime_router)
+    from app.api.meta_webhook import router as meta_webhook_router
+    application.include_router(meta_webhook_router)
+    bot_app.include_router(meta_webhook_router)
+    from app.api.api_co_id_webhook import router as api_co_id_webhook_router
+    application.include_router(api_co_id_webhook_router)
+    bot_app.include_router(api_co_id_webhook_router)
+    bot_app.middleware("http")(admin_headers)
+    bot_app.exception_handler(RequestValidationError)(admin_validation_error)
+    application.mount("/bot",bot_app)
+    return application
+
+
+app = create_app()

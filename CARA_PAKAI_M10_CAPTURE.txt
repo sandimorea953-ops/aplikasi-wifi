@@ -1,0 +1,50 @@
+BICONNECT M10 — SATU SESI CAPTURE-ONLY YANG DIIZINKAN
+Dibuat 1 November 2026. Hanya nomor penguji yang telah menyetujui sesi ini.
+
+Prasyarat:
+1. Kedua webhook CRM API.CO.ID masih DISABLED.
+2. Kunci webhook resmi sudah ada di backend/.env.
+3. Server STANDBY lama sudah dihentikan dengan Ctrl+C; port 8792 tidak digunakan.
+4. Pastikan tidak ada poller/worker yang sedang mengirim balasan nyata.
+5. Gunakan hanya hostname HTTPS Cloudflare yang sedang aktif. Quick Tunnel bersifat sementara.
+6. JANGAN mengirim credential atau isi private permit ke chat.
+
+INSTAL (PowerShell dari folder mana pun):
+$root = 'C:\Users\CYBORG\BiConnect'
+$zip = "$env:USERPROFILE\Downloads\BiConnect_M10_CAPTURE_ONLY.zip"
+Expand-Archive -LiteralPath $zip -DestinationPath $root -Force
+
+MULAI (terminal server, setelah cek semua prasyarat):
+& "$root\backend\.venv\Scripts\python.exe" "$root\backend\scripts\m10_capture_session.py" start
+Saat diminta, ketik IZINKAN CAPTURE hanya jika izin pemilik nomor penguji benar-benar berlaku untuk sesi ini.
+Biarkan terminal server tetap terbuka. Tidak ada pesan keluar.
+
+CEK PENERIMAAN (terminal ketiga, selama server CAPTURE aktif):
+$base = 'https://HOSTNAME-YANG-BENAR.trycloudflare.com'
+curl.exe -sS -o NUL -w 'WEBHOOK_HTTP=%{http_code}\n' -X POST -H 'Content-Type: application/json' --data '{}' "$base/webhooks/api-co-id/native"
+curl.exe -sS -o NUL -w 'ADMIN_HTTP=%{http_code}\n' "$base/admin"
+Target: WEBHOOK_HTTP=403 (signature invalid), ADMIN_HTTP=404.
+502 = server atau tunnel tidak tersambung; 503 = CAPTURE belum aktif.
+Jangan gunakan contoh hostname yang tidak aktif.
+
+CRM, SETELAH LOCAL/HTTPS CHECK LULUS:
+- Pastikan URL callback webhook BiConnect-Native-Interactive sesuai hostname HTTPS SAAT INI + /webhooks/api-co-id/native.
+- Aktifkan HANYA BiConnect-Native-Interactive. BiConnect-FastAPI-Webhook lama tetap DISABLED.
+- Nomor penguji yang telah setuju mengirim SATU pesan baru; jangan gunakan pesan historis.
+- SEGERA nonaktifkan webhook baru kembali sesudah sampel pertama berhasil diterima.
+- Bila error apa pun, nonaktifkan webhook CRM sebelum menghentikan server/tunnel.
+
+REPORT STRUKTUR (tanpa konten pesan):
+& "$root\backend\.venv\Scripts\python.exe" "$root\backend\scripts\m10_capture_session.py" report
+Hanya kirim ke chat status dan known_field_paths, JANGAN file database, payload asli, secret atau private permit.
+
+STOP DARURAT (terminal lain):
+& "$root\backend\.venv\Scripts\python.exe" "$root\backend\scripts\m10_capture_session.py" stop
+Tetap NONAKTIFKAN webhook melalui CRM secara manual dan hentikan Cloudflare Tunnel milik sesi ini (Ctrl+C).
+
+PENTING:
+- Server berhenti setelah maks. 1100 detik (18 menit 20 detik) dan menulis stop marker.
+- Untuk mengulang sesi diperlukan persetujuan baru, pemeriksaan stop marker dan private permit, bukan menghapusnya secara otomatis.
+- Tidak ada transaksi, voucher, write Ruijie, polling, WhatsApp send, atau worker PILOT.
+- Capture menyimpan isi pesan dalam SQLite terenkripsi; penyamaran log tidak sama dengan penghapusan fisik, dan retensi logis perlu maintenance yang diotorisasi.
+- Menerima payload SIGNED tidak otomatis membuktikan identitas Meta Phone Number ID atau keberhasilan menu interaktif LIVE.

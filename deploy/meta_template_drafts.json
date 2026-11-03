@@ -1,0 +1,28 @@
+{
+  "status": "DRAFT_NOT_SUBMITTED_NOT_APPROVED",
+  "format": "Operator review definition; NOT a Meta API submission payload",
+  "language": "id",
+  "templates": [
+    {
+      "proposed_name": "biconnect_voucher_expiry_notice_24h",
+      "candidate_category": "UTILITY_PENDING_META_REVIEW",
+      "body": "Halo! Voucher WiFi BiConnect Anda untuk paket {{1}} akan kedaluwarsa pada {{2}} WIB. Ini adalah pengingat masa berlaku voucher Anda.",
+      "buttons": [],
+      "requires_operational_opt_in": true,
+      "requires_marketing_opt_in": false
+    },
+    {
+      "proposed_name": "biconnect_voucher_expiry_24h",
+      "candidate_category": "MARKETING_PENDING_META_REVIEW",
+      "body": "Halo! Voucher WiFi BiConnect Anda untuk paket {{1}} akan kedaluwarsa pada {{2}} WIB. Anda dapat membeli voucher baru sebagai kode cadangan. Voucher baru tidak langsung aktif setelah pembayaran dan tidak menggantikan voucher lama. Aktivasi mengikuti bukti penggunaan voucher. Apakah Anda ingin membeli voucher baru?",
+      "buttons": [
+        {"action": "BUY_NEW_VOUCHER", "label": "Beli Voucher Baru"},
+        {"action": "NOT_NOW", "label": "Tidak Sekarang"}
+      ],
+      "requires_operational_opt_in": true,
+      "requires_marketing_opt_in": true
+    }
+  ],
+  "binding_note": "Per-send payloads must be the existing owner/expiry-bound signed reminder context IDs; labels/action names are not authorization.",
+  "live_submission_authorized": false
+}

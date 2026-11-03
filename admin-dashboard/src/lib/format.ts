@@ -1,0 +1,4 @@
+export const rupiah = (amount: number) => new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(amount)
+export const dateTime = (value: string | null) => value ? new Intl.DateTimeFormat('id-ID', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Jakarta' }).format(new Date(value.endsWith('Z') || /[+-]\d\d:\d\d$/.test(value) ? value : value + 'Z')) : '—'
+export const shortId = (value: string) => value.slice(0, 8)
+export const statusLabel = (value: string) => ({ PENDING_PAYMENT: 'Menunggu bayar', PENDING: 'Pending', PAID: 'Terbayar', FAILED: 'Gagal', EXPIRED: 'Kedaluwarsa', CANCELLED: 'Dibatalkan', COMPLETED: 'Selesai', PROVISIONING: 'Provisioning', MOCK_COMPLETED: 'Mock selesai', MOCK_QUEUED: 'Mock antre', MOCK_DELIVERED: 'Mock terkirim', UNVERIFIED: 'Belum terverifikasi', UNKNOWN: 'Tidak diketahui' }[value] || value)

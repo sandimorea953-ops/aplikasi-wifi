@@ -1,0 +1,904 @@
+<USER_REQUEST>
+# MASTER PROMPT GOOGLE ANTIGRAVITY
+# BICONNECT — FULL COMPLETION, INTEGRATION & ONE-SESSION LIVE WHATSAPP UAT
+
+## PERAN DAN MISI UTAMA
+
+Bertindak sebagai tim engineering profesional yang terdiri dari:
+
+- Principal Software Engineer
+- Senior Python/FastAPI Engineer
+- WhatsApp Business API Integration Engineer
+- Ruijie Cloud Integration Engineer
+- Payment Integration Engineer
+- Database Architect
+- DevOps Engineer
+- Security Engineer
+- QA Automation Engineer
+- UI/UX Engineer
+
+Saya sebagai pemilik proyek menginstruksikan kamu untuk **MELANJUTKAN DAN MENYELESAIKAN proyek BiConnect yang sudah ada**, kemudian menyiapkan dan melaksanakan **satu sesi pengujian terintegrasi seluruh fitur melalui WhatsApp asli**.
+
+**PROJECT ROOT:**
+
+`C:\Users\CYBORG\BiConnect`
+
+**PYTHON ENVIRONMENT:**
+
+`C:\Users\CYBORG\BiConnect\backend\.venv\Scripts\python.exe`
+
+**MISI AKHIR:**
+
+Membuat BiConnect benar-benar dapat digunakan melalui WhatsApp untuk menampilkan menu, memilih paket, mengelola alur pembelian, memeriksa informasi voucher, perangkat, kuota, riwayat, permintaan unbind, bantuan, serta fungsi administrasi yang telah dikembangkan.
+
+Gunakan integrasi nyata hanya untuk kemampuan yang sudah diotorisasi dan terverifikasi. Gunakan MOCK atau SANDBOX yang diberi label jelas untuk kemampuan yang masih menunggu akses resmi.
+
+**JANGAN membangun ulang proyek. JANGAN mengganti arsitektur. JANGAN menghapus hasil pengembangan sebelumnya.**
+
+---
+
+# BAGIAN 1 — KONDISI PROYEK YANG HARUS DIPERTAHANKAN
+
+BiConnect adalah platform penjualan voucher internet WiFi melalui WhatsApp dengan integrasi API.CO.ID, Ruijie Cloud, dan provider pembayaran.
+
+Arsitektur existing mencakup:
+
+- Python / FastAPI.
+- PostgreSQL.
+- SQLAlchemy dan Alembic.
+- WhatsApp API.CO.ID.
+- Native Interactive WhatsApp.
+- Bot Customer.
+- Bot Admin.
+- Ruijie Cloud API.
+- DOKU dan Midtrans sesuai implementasi existing.
+- Dashboard dan frontend existing.
+- SQLite encrypted webhook inbox.
+- HMAC-SHA256 verification.
+- Fernet encryption.
+- Audit logging.
+- Cloudflare Tunnel.
+- Permit dan stop-marker untuk pembatasan sesi.
+
+Seluruh komponen yang sudah berfungsi harus dipertahankan.
+
+## RIWAYAT PENGUJIAN YANG SUDAH BERHASIL
+
+Pada 2 November 2026, BiConnect berhasil menjalankan WhatsApp LIVE dua arah berbasis teks:
+
+1. Penguji mengirim `Halo`.
+2. Bot membalas Menu Utama.
+3. Penguji mengirim `1`.
+4. Bot membalas katalog delapan paket.
+5. Penguji mengirim `2`.
+6. Bot membalas detail paket 50 GB / 14 hari / Rp65.000.
+7. Sistem berhenti otomatis setelah tiga outbound.
+
+Bukti berupa screenshot WhatsApp nyata dan audit log telah tersedia dalam riwayat proyek.
+
+Hasil tersebut adalah **LIVE TEXT PILOT PASS, 3/3 outbound**.
+
+Namun:
+
+- Native WhatsApp List Message belum LIVE verified.
+- Native Reply Button belum LIVE verified.
+- Korelasi outgoing Meta WAMID dengan incoming `context.id` belum LIVE verified.
+- Pembayaran production belum LIVE verified.
+- Penerbitan voucher Ruijie production belum LIVE verified.
+
+Jangan mengubah status komponen tersebut menjadi VERIFIED hanya berdasarkan unit test atau pesan teks.
+
+## KATALOG FINAL — TIDAK BOLEH DIUBAH
+
+| Paket | Kuota | Durasi | Harga | Maksimal Perangkat |
+|---|---|---|---|---|
+| 1 | 2 GB | 8 jam | Rp6.000 | 1 |
+| 2 | 5 GB | 1 hari | Rp11.000 | 1 |
+| 3 | 12 GB | 3 hari | Rp22.000 | 1 |
+| 4 | 25 GB | 7 hari | Rp40.000 | 1 |
+| 5 | 50 GB | 14 hari | Rp65.000 | 1 |
+| 6 | 80 GB | 30 hari | Rp100.000 | 1 |
+| 7 | 140 GB | 30 hari | Rp150.000 | 2 |
+| 8 | 190 GB | 30 hari | Rp200.000 | 3 |
+
+Paket 140 GB dan 190 GB tetap MOCK ONLY sampai kompatibilitas multi-device Ruijie diverifikasi.
+
+Seluruh harga, kuota, durasi, dan batas perangkat harus konsisten pada backend, frontend, database, katalog WhatsApp, dan pengujian.
+
+Kecepatan 5 Mbps hanya boleh ditampilkan jika sesuai konfigurasi produk yang benar. Jangan mengarang kemampuan jaringan.
+
+---
+
+# BAGIAN 2 — ATURAN PENGEMBANGAN
+
+## PRESERVE EXISTING IMPLEMENTATION
+
+Sebelum mengedit kode:
+
+1. Baca dokumentasi dan struktur proyek.
+2. Identifikasi seluruh fitur yang sudah diimplementasikan.
+3. Petakan hubungan antarmodul.
+4. Periksa hasil test existing.
+5. Periksa backup dan status version control.
+6. Temukan komponen yang benar-benar perlu diperbaiki.
+
+Kemudian kerjakan hanya kekurangan yang teridentifikasi.
+
+**DILARANG:**
+
+- Rewrite.
+- Migrasi framework.
+- Menghapus fitur.
+- Mengganti database utama.
+- Mengubah harga paket.
+- Mengaktifkan kembali sistem akun legacy.
+- Mengganti API.CO.ID dengan provider lain tanpa persetujuan.
+- Menghapus encrypted queue.
+- Mematikan HMAC validation.
+- Membypass envelope gate.
+- Mengubah secret existing.
+- Menghapus data pelanggan.
+- Menghapus audit log.
+- Membuat klaim LIVE PASS palsu.
+
+Perubahan kode lokal yang diperlukan untuk menyelesaikan proyek diizinkan, dengan syarat:
+
+- Minimal dan terarah.
+- Memiliki backup atau rollback.
+- Diuji.
+- Tidak merusak fitur sebelumnya.
+- Dicatat dalam laporan perubahan.
+
+Tidak perlu meminta persetujuan untuk pembacaan kode, perubahan lokal yang aman, dan pengujian offline. Namun jangan menjalankan tindakan eksternal yang berisiko tanpa izin eksplisit.
+
+---
+
+# BAGIAN 3 — TUNTASKAN WHATSAPP NATIVE INTERACTIVE
+
+Gunakan komponen existing:
+
+`backend/app/integrations/whatsapp/native_information.py`
+
+`backend/app/integrations/whatsapp/api_co_id_interactive.py`
+
+`backend/app/integrations/whatsapp/api_co_id_native_webhook.py`
+
+`backend/app/integrations/whatsapp/api_co_id_native_pilot.py`
+
+`backend/scripts/m10_pilot_session.py`
+
+Dan dependensi yang relevan.
+
+## 3.1 MENU UTAMA
+
+Target pengalaman pelanggan:
+
+Pelanggan mengirim:
+
+`Halo`
+
+Bot membalas sambutan dan **Native WhatsApp List Message** berisi delapan layanan yang sudah ada pada implementasi BiConnect.
+
+Pertahankan ID layanan existing. Kelompok layanan yang wajib dapat dicoba meliputi:
+
+1. Katalog paket internet.
+2. Pembelian voucher.
+3. Cek kuota dan masa aktif.
+4. Informasi perangkat terhubung.
+5. Permintaan unbind perangkat.
+6. Riwayat pembelian.
+7. Pembelian kembali.
+8. Bantuan pelanggan.
+
+Jika nama atau pengelompokan menu existing berbeda, pertahankan kontrak yang sudah digunakan dan petakan semua kemampuan tersebut tanpa menghapus layanan lain.
+
+Bot admin dipisahkan dari bot pelanggan dan hanya boleh diakses oleh allowlist admin existing.
+
+## 3.2 KATALOG PAKET
+
+Ketika pelanggan memilih Paket Internet, bot menampilkan delapan paket internet melalui Native List Message.
+
+Gunakan nama yang ramah pengguna:
+
+- 2 GB — 8 Jam
+- 5 GB — 1 Hari
+- 12 GB — 3 Hari
+- 25 GB — 7 Hari
+- 50 GB — 14 Hari
+- 80 GB — 30 Hari
+- 140 GB — 30 Hari
+- 190 GB — 30 Hari
+
+Setiap pilihan memiliki ID stabil yang terkait dengan kode paket, bukan angka indeks yang dapat berubah.
+
+Tampilkan harga dan batas perangkat dengan benar.
+
+## 3.3 DETAIL PAKET
+
+Ketika pelanggan memilih paket:
+
+Tampilkan kuota, durasi, harga, jumlah perangkat, dan kecepatan yang sudah terverifikasi.
+
+Gunakan Reply Buttons sesuai dukungan provider:
+
+- Beli Paket
+- Kembali
+- Menu Utama
+
+Pada mode pengujian, Beli Paket harus diarahkan ke pembelian simulasi dan tidak boleh membuat transaksi production.
+
+## 3.4 VALIDASI NATIVE PROVIDER
+
+Jangan menganggap payload dummy sebagai bukti kemampuan provider.
+
+Periksa:
+
+- Dukungan pengiriman List Message.
+- Dukungan pengiriman Reply Button.
+- Format JSON yang benar.
+- ID device API.CO.ID.
+- Meta Phone Number ID.
+- Respons pengiriman.
+- Internal CRM CUID.
+- Meta WAMID.
+- Incoming `list_reply`.
+- Incoming `button_reply`.
+- `context.id`.
+- `context.from`.
+
+UUID pada ID tombol hanya merupakan mekanisme pengikatan state, bukan pengganti pemeriksaan autentikasi.
+
+Validasi setiap inbound berdasarkan signature, nomor penguji, identitas bisnis, state, ID pilihan, tipe reply, idempotensi, dan korelasi pesan yang diperlukan.
+
+**Jangan menyetel `verified_native=True` atau `entitlement_verified=True` tanpa bukti nyata yang mendukung.**
+
+Jika API.CO.ID belum menyediakan kemampuan yang diperlukan, lakukan pemeriksaan dan pelaporan yang tepat, bukan membypass pengaman.
+
+---
+
+# BAGIAN 4 — SEMPURNAKAN SELURUH FITUR CUSTOMER
+
+Tujuan bagian ini adalah membuat semua fitur dapat dicoba dalam satu UAT, meskipun sebagian layanan masih menggunakan MOCK.
+
+## 4.1 PEMBELIAN VOUCHER
+
+Alur:
+
+Pilih Paket → Konfirmasi → Order Simulasi → Instruksi Pembayaran Sandbox/Mock → Simulasi Pembayaran Berhasil → Voucher Demo → Riwayat Pembelian.
+
+Wajib:
+
+- Idempotency.
+- Pencegahan order ganda.
+- Status pembayaran jelas.
+- Voucher terikat ke order dan pelanggan.
+- Tidak ada voucher LIVE yang diterbitkan tanpa akses resmi.
+- Label yang jelas ketika voucher merupakan DEMO/MOCK.
+
+Jangan mengganti DOKU/Midtrans existing. Gunakan integrasi dan batasan sesuai implementasi yang benar-benar tersedia.
+
+## 4.2 CEK KUOTA DAN MASA AKTIF
+
+Pelanggan memilih voucher miliknya.
+
+Bot menampilkan:
+
+- Paket aktif.
+- Total kuota.
+- Sisa kuota.
+- Masa berlaku.
+- Status aktif/kedaluwarsa.
+- Jumlah perangkat.
+
+Jika Ruijie LIVE belum tersedia, gunakan data mock yang konsisten dan tandai sebagai simulasi.
+
+Jangan menampilkan kuota contoh sebagai data jaringan nyata.
+
+## 4.3 PERANGKAT TERHUBUNG
+
+Bot menampilkan perangkat yang terkait dengan voucher milik pelanggan.
+
+MAC address harus disamarkan.
+
+Pelanggan tidak boleh melihat perangkat milik pengguna lain.
+
+## 4.4 PERMINTAAN UNBIND
+
+Pelanggan dapat memilih perangkat lalu mengajukan permintaan unbind.
+
+Pada mode MOCK:
+
+- Simpan permohonan simulasi bila didukung.
+- Berikan nomor referensi.
+- Tampilkan status.
+- Jangan memutus perangkat jaringan secara nyata.
+
+Operasi WRITE Ruijie hanya boleh tersedia setelah ada API resmi dan persetujuan khusus.
+
+## 4.5 RIWAYAT PEMBELIAN
+
+Bot menampilkan riwayat milik pelanggan:
+
+- Paket.
+- Harga.
+- Tanggal.
+- Status pembayaran.
+- Status voucher.
+
+Pisahkan riwayat transaksi sandbox dari production.
+
+## 4.6 PEMBELIAN KEMBALI
+
+Pelanggan memilih paket sebelumnya dan diarahkan ke order simulasi yang baru.
+
+Pastikan tidak terjadi tagihan atau penerbitan voucher production.
+
+## 4.7 BANTUAN
+
+Tampilkan:
+
+- Cara membeli voucher.
+- Cara menggunakan voucher.
+- Cara mengecek kuota.
+- Cara mengatasi perangkat terikat.
+- Bantuan admin.
+
+Jangan mengklaim tindakan admin telah dilaksanakan sebelum benar-benar diproses.
+
+## 4.8 REMINDER
+
+Uji reminder H-1 dan kondisi kedaluwarsa secara offline/mock.
+
+Jangan mengirim pesan WhatsApp pengingat spontan selama UAT kecuali sudah masuk dalam izin outbound dan budget pengujian.
+
+---
+
+# BAGIAN 5 — SEMPURNAKAN ADMIN WHATSAPP
+
+Audit dan pertahankan seluruh 16 command admin read-only yang telah dikembangkan.
+
+Jangan mengganti command atau format input existing tanpa alasan teknis.
+
+Pastikan kemampuan berikut tersedia sesuai implementasi:
+
+- Monitoring gateway.
+- Monitoring voucher.
+- Monitoring perangkat.
+- Stok voucher.
+- Order bermasalah.
+- Ringkasan penjualan.
+- Notifikasi operasional.
+- Audit aktivitas.
+- Permintaan bantuan atau unbind.
+
+Batasi command admin melalui nomor dan identitas admin yang terverifikasi.
+
+Nomor pelanggan biasa harus ditolak jika mengirim command admin.
+
+Semua command admin yang diuji melalui WhatsApp LIVE wajib tetap READ-ONLY atau menggunakan data simulasi.
+
+Jangan mengubah konfigurasi Ruijie, memutus perangkat, atau membuat voucher production.
+
+---
+
+# BAGIAN 6 — INTEGRASI RUIJIE CLOUD
+
+Audit integrasi Ruijie existing.
+
+Gunakan API dan kredensial yang sudah disediakan tanpa menampilkan secret.
+
+Pahami kemampuan nyata yang telah diverifikasi.
+
+Pisahkan:
+
+- RUJIE MOCK.
+- RUIJIE READ-ONLY VERIFIED.
+- RUIJIE WRITE BLOCKED.
+- RUIJIE LIVE VERIFIED.
+
+Jangan membuat status LIVE VERIFIED dari simulasi.
+
+Apabila API resmi memungkinkan pemeriksaan jaringan secara read-only, gunakan data tersebut hanya setelah otorisasi dan kontrak API terverifikasi.
+
+Fitur yang memerlukan WRITE tetap MOCK/BLOCKED sampai mendapat persetujuan khusus.
+
+---
+
+# BAGIAN 7 — PEMBAYARAN
+
+Pertahankan provider pembayaran existing.
+
+Audit:
+
+- DOKU.
+- Midtrans.
+- Order.
+- Payment callback.
+- Signature verification.
+- Payment status.
+- Voucher provisioning.
+- Duplicate callback.
+- Transaction reconciliation.
+
+Semua pengujian dalam sesi UAT ini menggunakan MOCK/SANDBOX.
+
+Jangan mengirim tagihan production, meminta pembayaran nyata, atau menerbitkan voucher LIVE tanpa persetujuan baru.
+
+Jika sandbox belum tersedia, gunakan simulator transaksi lokal yang sudah ada dan beri label MOCK.
+
+---
+
+# BAGIAN 8 — PENYEMPURNAAN KEANDALAN DAN KEAMANAN
+
+Pastikan:
+
+1. Webhook hanya menerima payload valid.
+2. Signature HMAC diperiksa.
+3. Replay dan duplicate message dicegah.
+4. Pelanggan tidak dapat mengakses sesi pelanggan lain.
+5. Bot tidak mengirim balasan ganda.
+6. Pengiriman memiliki timeout dan retry aman.
+7. Tidak terjadi retry yang melampaui budget LIVE.
+8. Provider error dilaporkan secara jelas.
+9. Encrypted queue tetap digunakan.
+10. Audit log tidak mengandung secret.
+11. Stop marker bekerja.
+12. Permit memiliki masa berlaku.
+13. Sender hanya boleh mengirim ke allowlist.
+14. Admin memiliki otorisasi terpisah.
+15. URL Cloudflare tidak dianggap permanen.
+16. Worker berhenti aman setelah pengujian.
+17. Tidak ada akses terbuka ke dashboard admin melalui webhook.
+18. Katalog dan status fitur tidak menyesatkan pengguna.
+
+Pertahankan fail-closed behavior.
+
+---
+
+# BAGIAN 9 — PENGUJIAN OTOMATIS SEBELUM LIVE
+
+Gunakan existing tests dan runner:
+
+`backend/scripts/biconnect_verify.py`
+
+`backend/scripts/m10_fastgate.py`
+
+Jangan menghapus tes lama.
+
+Jalankan verifikasi sesuai kebutuhan:
+
+- Backend.
+- Frontend.
+- Database.
+- Webhook.
+- Signature.
+- Queue.
+- Normalizer.
+- List Message.
+- Reply Button.
+- Session state.
+- Catalog 8 paket.
+- Customer features.
+- Admin allowlist.
+- DOKU mock.
+- Midtrans sandbox.
+- Ruijie mock/read-only.
+- Duplicate prevention.
+- Error handling.
+- Stop/expiry.
+- Retry budget.
+- Fallback teks.
+
+Gunakan tes bertahap agar tidak terjebak pada test hang.
+
+Jika ada tes macet, lakukan diagnosis terarah dan batas waktu yang wajar. Jangan berulang kali membunuh seluruh suite tanpa menemukan penyebabnya.
+
+Jalankan regression gate setelah perubahan.
+
+Tidak boleh ada tes kritis yang gagal sebelum pengujian LIVE.
+
+---
+
+# BAGIAN 10 — BUAT SATU SISTEM PENGUJIAN TERPADU
+
+**INI ADALAH PRIORITAS UTAMA PERMINTAAN SAYA.**
+
+Saya tidak ingin menjalankan puluhan skrip berbeda untuk menguji setiap fitur.
+
+Buat satu runner atau sempurnakan runner existing agar operator dapat mengelola:
+
+- Preflight.
+- Startup receiver.
+- Startup HTTPS Tunnel.
+- Aktivasi sesi UAT.
+- Monitoring inbound.
+- Monitoring outbound.
+- Pemilihan skenario.
+- Pengujian seluruh layanan.
+- Laporan hasil.
+- Stop otomatis.
+- Postflight.
+
+Gunakan antarmuka CLI PowerShell yang mudah digunakan.
+
+Contoh target penggunaan:
+
+`python backend/scripts/biconnect_uat.py preflight`
+
+`python backend/scripts/biconnect_uat.py start`
+
+`python backend/scripts/biconnect_uat.py status`
+
+`python backend/scripts/biconnect_uat.py report`
+
+`python backend/scripts/biconnect_uat.py stop`
+
+Nama file boleh berbeda jika proyek sudah memiliki runner yang lebih tepat.
+
+Jangan membuat implementasi paralel yang menimbulkan worker atau state ganda.
+
+## MODE RUNNER
+
+### OFFLINE_UAT
+
+Semua skenario diuji melalui simulator lokal dan data mock.
+
+### SANDBOX_UAT
+
+Integrasi sandbox yang telah terverifikasi diuji tanpa transaksi nyata.
+
+### LIVE_WHATSAPP_UAT
+
+WhatsApp nyata digunakan hanya untuk menguji interaksi pelanggan/admin yang telah disetujui.
+
+Fitur pembayaran dan Ruijie yang belum LIVE tetap MOCK.
+
+Jangan menyamakan mode-mode tersebut.
+
+---
+
+# BAGIAN 11 — SATU SESI LIVE UAT UNTUK SELURUH FITUR
+
+Setelah seluruh pemeriksaan PASS, siapkan **satu sesi LIVE UAT terpadu**, bukan banyak pilot terpisah.
+
+## BATAS UAT
+
+Rencanakan:
+
+- Satu sesi UAT maksimal 90 menit.
+- Maksimal 60 pesan outbound nyata sebagai batas atas, bukan target yang harus dihabiskan.
+- Satu nomor pelanggan penguji resmi.
+- Nomor admin terpisah hanya jika sudah terdaftar dan disetujui.
+- Tidak ada pengiriman massal.
+- Tidak ada pesan ke pelanggan lain.
+- Tidak ada pembayaran production.
+- Tidak ada operasi Ruijie WRITE.
+- Semua biaya outbound dihitung sesuai provider.
+- Semua pesan terkirim, percobaan retry, dan pesan error yang keluar dihitung ke budget.
+- Operator dapat menghentikan sesi kapan saja.
+
+Tampilkan estimasi jumlah pesan dan biaya berdasarkan informasi provider yang tersedia sebelum meminta izin LIVE.
+
+Jangan otomatis menjalankan UAT berdasarkan pesan ini saja; minta izin eksplisit baru untuk periode, nomor, batas pesan, dan tindakan LIVE setelah preflight.
+
+## SKENARIO A — MENU UTAMA
+
+Penguji mengirim `Halo`.
+
+Target:
+
+- Bot membalas.
+- Menu 8 layanan tersedia.
+- Native List Message muncul jika terverifikasi didukung.
+- Penguji dapat menekan pilihan.
+- Fallback teks tetap tersedia apabila provider tidak mendukung native.
+
+## SKENARIO B — KATALOG DELAPAN PAKET
+
+Penguji membuka katalog.
+
+Target:
+
+- Seluruh 8 paket muncul.
+- Harga dan kuota benar.
+- Masa aktif benar.
+- Maksimal perangkat benar.
+- Paket MOCK ditandai jelas.
+
+## SKENARIO C — UJI SETIAP PAKET
+
+Lakukan pemilihan dan pemeriksaan detail untuk:
+
+1. 2 GB.
+2. 5 GB.
+3. 12 GB.
+4. 25 GB.
+5. 50 GB.
+6. 80 GB.
+7. 140 GB.
+8. 190 GB.
+
+Setiap paket harus menghasilkan detail yang sesuai kontrak.
+
+Tidak ada pembayaran atau voucher LIVE yang dibuat dalam skenario ini.
+
+## SKENARIO D — PEMBELIAN SIMULASI
+
+Pilih satu paket.
+
+Uji:
+
+- Konfirmasi.
+- Order mock.
+- Pembayaran mock.
+- Status mock paid.
+- Voucher demo.
+- Riwayat order.
+- Pencegahan order duplikat.
+
+Semua harus diberi label SIMULASI.
+
+## SKENARIO E — CEK VOUCHER
+
+Pilih voucher demo milik penguji.
+
+Periksa:
+
+- Kuota.
+- Sisa kuota.
+- Masa aktif.
+- Status.
+- Limit perangkat.
+
+## SKENARIO F — PERANGKAT DAN UNBIND
+
+Tampilkan MAC tersamarkan.
+
+Ajukan unbind simulasi.
+
+Pastikan:
+
+- Permintaan tercatat sesuai fitur existing.
+- Tidak ada perangkat yang benar-benar diputus.
+- Pelanggan tidak dapat mengakses voucher milik orang lain.
+
+## SKENARIO G — RIWAYAT DAN PEMBELIAN KEMBALI
+
+Tampilkan riwayat transaksi mock.
+
+Lakukan simulasi repurchase.
+
+Pastikan order baru tidak menyebabkan transaksi nyata.
+
+## SKENARIO H — BANTUAN DAN REMINDER
+
+Uji menu bantuan.
+
+Uji skenario reminder pada simulator tanpa mengirim pesan spontan di luar budget UAT.
+
+## SKENARIO I — ADMIN
+
+Periksa seluruh command admin existing melalui automated offline tests.
+
+Lakukan UAT WhatsApp admin READ-ONLY jika nomor admin berizin tersedia dan sesuai budget.
+
+Jangan mengaktifkan fitur WRITE Ruijie.
+
+## SKENARIO J — NEGATIVE TESTING
+
+Lakukan secara offline/sandbox:
+
+- Duplicate webhook.
+- Invalid signature.
+- Invalid session.
+- Invalid selection.
+- Unknown command.
+- Unauthorized admin.
+- Wrong customer.
+- Stale button.
+- Expired permit.
+- Payment duplicate callback.
+- Sender failure.
+
+Jangan membanjiri provider LIVE dengan payload negatif.
+
+---
+
+# BAGIAN 12 — SYARAT AKTIVASI LIVE
+
+Sebelum mengaktifkan webhook:
+
+1. Pastikan semua webhook CRM Disabled.
+2. Pastikan tidak ada worker atau receiver lama.
+3. Pastikan permit baru belum kedaluwarsa.
+4. Pastikan Cloudflare Tunnel menggunakan URL terkini.
+5. Pastikan local HTTPS probe dan public HTTPS probe PASS.
+6. Pastikan HMAC validation aktif.
+7. Pastikan nomor penguji dan sender benar.
+8. Pastikan inbox dan database tersedia.
+9. Pastikan tidak ada transaksi production.
+10. Pastikan batas outbound diterapkan oleh kode.
+11. Pastikan pembatalan sesi dapat dijalankan.
+12. Pastikan status native provider sudah dibuktikan atau fallback tersedia.
+13. Pastikan ada mekanisme penghentian otomatis meskipun proses mengalami error.
+14. Pastikan webhook dapat dinonaktifkan kembali oleh operator.
+
+**JANGAN mengaktifkan webhook atau mengirim pesan sebelum meminta persetujuan eksplisit saya setelah seluruh pemeriksaan tersebut PASS.**
+
+Ketika siap, tampilkan:
+
+`READY_FOR_FULL_LIVE_UAT_APPROVAL`
+
+Sertakan:
+
+- URL webhook terbaru.
+- Nomor penguji tersamarkan.
+- Durasi sesi.
+- Maksimum outbound.
+- Estimasi biaya jika tersedia.
+- Fitur LIVE yang akan diuji.
+- Fitur MOCK/SANDBOX.
+- Risiko dan blocker.
+- Tindakan manual yang harus saya lakukan.
+
+---
+
+# BAGIAN 13 — EKSEKUSI LANGSUNG SETELAH PERSETUJUAN
+
+Setelah saya memberikan persetujuan eksplisit:
+
+1. Mulai UAT runner.
+2. Jalankan receiver.
+3. Siapkan Cloudflare HTTPS.
+4. Verifikasi readiness.
+5. Minta saya Enabled webhook `BiConnect-Native-Interactive`.
+6. Minta saya mengirim `Halo`.
+7. Jalankan semua skenario UAT menggunakan menu WhatsApp.
+8. Monitor setiap event dan jumlah outbound.
+9. Jika suatu fitur BLOCKED, catat dan lanjutkan fitur lain yang aman.
+10. Jangan bypass fitur yang diblokir.
+11. Jika native interactive gagal, gunakan fallback teks yang jelas tanpa mengklaim Native PASS.
+12. Jaga seluruh pengujian dalam batas izin.
+13. Stop ketika waktu habis, budget tercapai, penguji meminta STOP, atau terjadi kegagalan keamanan.
+14. Minta operator Disable webhook CRM sesegera mungkin.
+15. Verifikasi kembali melalui provider bahwa webhook benar-benar Disabled.
+16. Pastikan port dan worker telah berhenti.
+17. Tampilkan laporan akhir.
+
+Saya ingin bisa mencoba seluruh fitur yang tersedia dalam satu percakapan WhatsApp dengan navigasi yang mudah.
+
+Tidak perlu menyuruh saya menjalankan ulang semua skrip secara manual.
+
+---
+
+# BAGIAN 14 — LAPORAN HASIL OTOMATIS
+
+Setiap fitur harus mempunyai status:
+
+- LIVE_PASS.
+- SANDBOX_PASS.
+- MOCK_PASS.
+- OFFLINE_PASS.
+- FAILED.
+- BLOCKED.
+- NOT_TESTED.
+
+Jangan menyebut MOCK_PASS sebagai LIVE_PASS.
+
+Laporan akhir mencakup:
+
+1. Semua fitur yang diuji.
+2. Total pesan masuk.
+3. Total pesan keluar.
+4. Jumlah pesan gagal.
+5. Penggunaan budget.
+6. Bukti log yang disanitasi.
+7. Native List status.
+8. Native Button status.
+9. Provider WAMID correlation status.
+10. Katalog 8 paket.
+11. Pembelian simulasi.
+12. Cek kuota.
+13. Masa aktif.
+14. Perangkat.
+15. Unbind.
+16. Riwayat.
+17. Repurchase.
+18. Bantuan.
+19. Admin.
+20. Pembayaran.
+21. Ruijie.
+22. Worker shutdown.
+23. Webhook akhir Disabled.
+24. Risiko tersisa.
+
+Jangan menampilkan API key, password, token, WAMID lengkap, atau data pelanggan.
+
+---
+
+# BAGIAN 15 — DEFINITION OF DONE
+
+### A. SELESAI SECARA TEKNIS
+
+- Semua implementasi existing dipertahankan.
+- Seluruh fitur yang bisa dikembangkan secara lokal diselesaikan.
+- Tidak ada regression kritis.
+- Backend tetap sehat.
+- Katalog final 8 paket benar.
+- Semua state dan route aman.
+- Pengujian offline/sandbox lulus.
+
+### B. SELESAI UNTUK WHATSAPP UAT
+
+- WhatsApp inbound nyata bekerja.
+- WhatsApp outbound nyata bekerja.
+- Semua 8 layanan dapat diakses.
+- Seluruh 8 paket dapat diperiksa.
+- Navigasi dan tombol berjalan sesuai dukungan provider yang terverifikasi.
+- Fitur yang menunggu akses vendor menampilkan status yang benar.
+- Fitur MOCK/SANDBOX bisa dicoba tanpa transaksi nyata.
+- Admin dibatasi sesuai izin.
+- Tidak ada balasan ganda.
+- Sesi UAT berhenti aman.
+
+### C. SELESAI UNTUK PRODUCTION
+
+Hanya dinyatakan siap production jika:
+
+- WhatsApp native telah diverifikasi.
+- Pembayaran nyata telah disetujui dan diverifikasi.
+- Penerbitan voucher Ruijie LIVE terverifikasi.
+- Keamanan production lulus.
+- Deployment HTTPS stabil.
+- Backup, recovery, audit, dan monitoring tersedia.
+- Seluruh dependensi vendor yang kritis telah dipenuhi.
+
+Jika belum, tampilkan:
+
+`UAT_READY — PRODUCTION_BLOCKED_EXTERNAL_DEPENDENCIES`
+
+Jangan membuat klaim production ready yang tidak dapat dibuktikan.
+
+---
+
+# BAGIAN 16 — PERINTAH EKSEKUSI FINAL
+
+**MULAI SEKARANG.**
+
+Saya tidak ingin hanya mendapatkan analisis atau daftar rencana.
+
+Lakukan seluruh pekerjaan berikut sampai tuntas:
+
+**AUDIT KODE → PERBAIKAN MINIMAL → PENYEMPURNAAN SEMUA FITUR → INTEGRASI NATIVE → REGRESSION TEST → SIMULASI FULL E2E → PERSIAPAN SATU LIVE UAT TERPADU.**
+
+Jangan mengulang pengembangan dari nol.
+
+Jangan menghilangkan fitur yang sudah berhasil.
+
+Jangan berhenti hanya karena satu provider belum mendukung suatu operasi. Selesaikan bagian lain yang tidak bergantung padanya.
+
+Gunakan seluruh kode, dokumentasi, dan konfigurasi yang sudah ada.
+
+Lakukan perubahan lokal yang diperlukan dan aman, namun jangan menjalankan aksi eksternal LIVE tanpa persetujuan baru.
+
+Ketika semua komponen yang memungkinkan sudah siap, tampilkan:
+
+**`READY_FOR_FULL_LIVE_UAT_APPROVAL`**
+
+Kemudian minta satu persetujuan LIVE yang jelas.
+
+Setelah izin diberikan, pandu saya menjalankan **seluruh pengujian BiConnect dalam satu sesi WhatsApp terpadu** sampai selesai, tetap dengan batas keamanan, budget, dan status fitur yang jujur.
+
+**HASIL AKHIR YANG SAYA INGINKAN: BICONNECT DAPAT DICOBA SECARA MENYELURUH MELALUI WHATSAPP ASLI, SEMUA FITUR YANG TERSEDIA BERFUNGSI SESUAI MODE YANG DIIZINKAN, DAN SELURUH PEKERJAAN EXISTING TETAP UTUH.**
+
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-11-02T21:52:01+07:00.
+
+The user's current state is as follows:
+Active Document: c:\Users\CYBORG\BiConnect\backend\app\integrations\whatsapp\api_co_id_native_webhook.py (LANGUAGE_UNSPECIFIED)
+Cursor is on line: 1
+Other open documents:
+- c:\Users\CYBORG\BiConnect\backend\app\core\config.py (LANGUAGE_UNSPECIFIED)
+- c:\Users\CYBORG\BiConnect\backend\app\main.py (LANGUAGE_UNSPECIFIED)
+</ADDITIONAL_METADATA>

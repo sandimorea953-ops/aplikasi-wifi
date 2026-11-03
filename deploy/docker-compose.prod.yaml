@@ -1,0 +1,106 @@
+# ==============================================================================
+# BiConnect Production Stack - Docker Compose (v1.0.0-RC1)
+# Isolated Internal Network • Production PostgreSQL 17 • Hardened Caddy Gateway
+# ==============================================================================
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: biconnect-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-biconnect_prod}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in environment}
+      POSTGRES_DB: ${POSTGRES_DB:-biconnect_prod}
+      PGDATA: /var/lib/postgresql/data/pgdata
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - internal
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-biconnect_prod} -d ${POSTGRES_DB:-biconnect_prod}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 1024M
+
+  backend:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+    container_name: biconnect-backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file:
+      - path: ./production.env
+        required: false
+    environment:
+      - DATABASE_URL=postgresql+psycopg://${POSTGRES_USER:-biconnect_prod}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-biconnect_prod}
+    volumes:
+      - backend_private:/app/.private
+    networks:
+      - internal
+      - web
+    expose:
+      - "8000"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:8000/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    deploy:
+      resources:
+        limits:
+          cpus: '1.5'
+          memory: 1536M
+
+  gateway:
+    image: caddy:2-alpine
+    container_name: biconnect-gateway
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ../admin-dashboard/dist:/srv/admin:ro
+      - ../public-web/dist:/srv/public:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks:
+      - web
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 512M
+
+volumes:
+  postgres_data:
+    name: biconnect_postgres_prod_data
+  backend_private:
+    name: biconnect_backend_private_data
+  caddy_data:
+    name: biconnect_caddy_prod_data
+  caddy_config:
+    name: biconnect_caddy_prod_config
+
+networks:
+  internal:
+    internal: true
+    name: biconnect_internal_network
+  web:
+    name: biconnect_web_network
+
