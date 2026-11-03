@@ -516,6 +516,154 @@ class WhatsAppInteractiveEndToEndTests(unittest.TestCase):
         self.assertIn("Katalog 8 Paket Internet", txt_cat)
         self.assertIn("1HARI_5GB", txt_cat)
 
+    # -------------------------------------------------------------------------
+    # 13. BUTTON NAVIGATION: CANCEL, CHANGE PKG, BACK & BREADCRUMBS
+    # -------------------------------------------------------------------------
+    def test_13_button_navigation_cancel_change_pkg_back(self):
+        r = CustomerSessionRouter(recipient=self.test_recipient)
+
+        # 1. Start at Catalog and select 2 GB package
+        r.process("", selected_id="pkg_8jam_2gb")
+        self.assertEqual(r.state, "PACKAGE_DETAIL")
+
+        # 2. Tap btn_other_pkg -> returns to CATALOG with 8 packages
+        txt, phase, state = r.process("", selected_id="btn_other_pkg")
+        self.assertEqual(state, "CATALOG")
+        self.assertEqual(phase, "PACKAGES_REPLY")
+        self.assertEqual(r.get_current_interactive()["type"], "list")
+        rows = r.get_current_interactive()["action"]["sections"][0]["rows"]
+        self.assertEqual(len(rows), 8)
+
+        # 3. Select package again, then tap btn_buy_now -> PURCHASE
+        r.process("", selected_id="pkg_8jam_2gb")
+        txt, phase, state = r.process("", selected_id="btn_buy_now")
+        self.assertEqual(state, "PURCHASE")
+        self.assertEqual(phase, "BUY_SIMULATION_REPLY")
+
+        # 4. In PURCHASE, tap btn_change_pkg -> returns to CATALOG
+        txt, phase, state = r.process("", selected_id="btn_change_pkg")
+        self.assertEqual(state, "CATALOG")
+        self.assertEqual(phase, "PACKAGES_REPLY")
+
+        # 5. Go to PURCHASE again, then tap btn_cancel -> returns to MENU (8 services)
+        r.process("", selected_id="pkg_8jam_2gb")
+        r.process("", selected_id="btn_buy_now")
+        txt, phase, state = r.process("", selected_id="btn_cancel")
+        self.assertEqual(state, "MENU")
+        self.assertEqual(phase, "MENU_REPLY")
+        menu_rows = r.get_current_interactive()["action"]["sections"][0]["rows"]
+        self.assertEqual(len(menu_rows), 8)
+
+        # 6. Test Back button breadcrumb: PURCHASE -> PACKAGE_DETAIL -> CATALOG -> MENU
+        r.process("", selected_id="pkg_8jam_2gb")
+        r.process("", selected_id="btn_buy_now")
+        self.assertEqual(r.state, "PURCHASE")
+
+        txt, phase, state = r.process("", selected_id="btn_back")
+        self.assertEqual(state, "PACKAGE_DETAIL")
+        self.assertEqual(phase, "DETAIL_REPLY")
+
+        txt, phase, state = r.process("", selected_id="btn_back")
+        self.assertEqual(state, "CATALOG")
+        self.assertEqual(phase, "PACKAGES_REPLY")
+
+        txt, phase, state = r.process("", selected_id="btn_back")
+        self.assertEqual(state, "MENU")
+        self.assertEqual(phase, "MENU_REPLY")
+
+    # -------------------------------------------------------------------------
+    # 14. ORDER CONFIRMATION DOES NOT ISSUE VOUCHER UNTIL EXPLICIT CONFIRM
+    # -------------------------------------------------------------------------
+    def test_14_order_confirmation_does_not_issue_voucher_until_confirm(self):
+        r = CustomerSessionRouter(recipient=self.test_recipient)
+        self.assertIsNone(r.active_demo_voucher)
+
+        # In PACKAGE_DETAIL, tap Beli Sekarang
+        r.process("", selected_id="pkg_1hari_5gb")
+        txt, phase, state = r.process("", selected_id="btn_buy_now")
+        self.assertEqual(state, "PURCHASE")
+        self.assertEqual(phase, "BUY_SIMULATION_REPLY")
+
+        # MUST NOT issue voucher yet
+        self.assertIsNone(r.active_demo_voucher)
+        interactive = r.get_current_interactive()
+        btn_ids = [b["reply"]["id"] for b in interactive["action"]["buttons"]]
+        self.assertEqual(btn_ids, ["btn_confirm_pay", "btn_change_pkg", "btn_cancel"])
+
+        # ONLY upon tapping Konfirmasi does voucher get generated
+        txt_pay, phase_pay, state_pay = r.process("", selected_id="btn_confirm_pay")
+        self.assertEqual(state_pay, "PAYMENT_MOCK")
+        self.assertEqual(phase_pay, "PAYMENT_CONFIRMED_REPLY")
+        self.assertIsNotNone(r.active_demo_voucher)
+        self.assertTrue(r.active_demo_voucher["code"].startswith("VC-"))
+
+        # Verify demo voucher view includes 3 buttons: Cek Kuota, Beli Lagi, Menu Utama
+        pay_interactive = r.get_current_interactive()
+        pay_btns = [b["reply"]["id"] for b in pay_interactive["action"]["buttons"]]
+        self.assertEqual(pay_btns, ["btn_quota", "btn_buy_more", "btn_main_menu"])
+
+    # -------------------------------------------------------------------------
+    # 15. PILOT BUDGET EXHAUSTION BEHAVIOR
+    # -------------------------------------------------------------------------
+    def test_15_pilot_budget_exhaustion_behavior(self):
+        # Configure PILOT settings with budget = 2
+        pilot_settings = Settings(
+            environment="test",
+            database_url=None,
+            api_co_id_webhook_secret=SecretStr(self.secret),
+            api_co_id_mode="PILOT",
+            api_co_id_sender_e164=SecretStr(self.sender),
+            api_co_id_test_recipient=SecretStr(self.test_recipient),
+            api_co_id_phone_number_id=self.phone_id,
+            api_co_id_api_key=SecretStr("mock_api_key_test_12345"),
+            api_co_id_pilot_max_replies=2,
+        )
+        app = create_app(pilot_settings)
+        client = TestClient(app)
+
+        mock_success_resp = MagicMock()
+        mock_success_resp.status_code = 200
+        mock_success_resp.json.return_value = {"success": True, "data": {"message_id": "outbound_msg_id"}}
+
+        call_records = []
+        original_post = httpx.Client.post
+
+        def mock_post(client_self, url, *args, **kwargs):
+            if "api.co.id" in str(url):
+                payload = kwargs.get("json", {})
+                call_records.append(payload)
+                return mock_success_resp
+            return original_post(client_self, url, *args, **kwargs)
+
+        with patch.object(httpx.Client, "post", new=mock_post):
+            # Send message 1 -> SENT
+            env1 = self._make_inbound_envelope("BUDGET_TEST_001", "text", "Halo")
+            b1 = json.dumps(env1).encode("utf-8")
+            resp1 = client.post("/webhooks/api-co-id/native", content=b1, headers={"X-Webhook-Signature": self._sign(b1)})
+            self.assertEqual(resp1.status_code, 200)
+
+            # Send message 2 -> SENT
+            env2 = self._make_inbound_envelope("BUDGET_TEST_002", "interactive", interactive_data={
+                "type": "list_reply",
+                "list_reply": {"id": "menu_buy", "title": "Beli Voucher WiFi"},
+            })
+            b2 = json.dumps(env2).encode("utf-8")
+            resp2 = client.post("/webhooks/api-co-id/native", content=b2, headers={"X-Webhook-Signature": self._sign(b2)})
+            self.assertEqual(resp2.status_code, 200)
+
+            # Send message 3 (budget was 2, now exhausted) -> BUDGET_EXHAUSTED
+            env3 = self._make_inbound_envelope("BUDGET_TEST_003", "interactive", interactive_data={
+                "type": "list_reply",
+                "list_reply": {"id": "pkg_8jam_2gb", "title": "2 GB / 8 Jam"},
+            })
+            b3 = json.dumps(env3).encode("utf-8")
+            resp3 = client.post("/webhooks/api-co-id/native", content=b3, headers={"X-Webhook-Signature": self._sign(b3)})
+            self.assertEqual(resp3.status_code, 200)
+            data3 = resp3.json()
+            self.assertEqual(data3["status"], "ok")
+            self.assertEqual(data3["outbound_status"], "BUDGET_EXHAUSTED")
+            self.assertEqual(data3["reply_phase"], "DETAIL_REPLY")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -36,3 +36,4 @@ if result.errors:
         print(trace)
 
 sys.exit(0 if result.wasSuccessful() else 1)
+

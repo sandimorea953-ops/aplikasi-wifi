@@ -105,6 +105,17 @@ def get_config(request: Request) -> Settings:
     return getattr(request.app.state, "settings", None) or get_settings()
 
 
+def get_pilot_budget_status(settings: Settings | None = None) -> dict:
+    limit = getattr(settings, "api_co_id_pilot_max_replies", 3) if settings else 3
+    remaining = max(0, limit - _total_outbound_sent)
+    return {
+        "sent": _total_outbound_sent,
+        "limit": limit,
+        "remaining": remaining,
+        "exhausted": _total_outbound_sent >= limit,
+    }
+
+
 @router.get("/webhooks/api-co-id/native")
 @router.get("/webhooks/api-co-id")
 @router.get("/bot/webhooks/api-co-id/native")
@@ -117,6 +128,7 @@ def api_co_id_webhook_health(settings: Settings = Depends(get_config)):
         "secret_configured": bool(settings.api_co_id_webhook_secret),
         "phone_number_id": settings.api_co_id_phone_number_id,
         "mode": settings.api_co_id_mode,
+        "pilot_budget": get_pilot_budget_status(settings),
     }
 
 
@@ -289,8 +301,8 @@ def process_api_co_id_webhook(
 
         # Check mode: PILOT vs MOCK
         if settings.api_co_id_mode == "PILOT":
-            # Hard limit: maximum 3 real outbound replies for pilot safety
-            max_pilot_outbound = 3
+            # Pilot budget guardrail: configurable via settings, defaults to 3 for safety
+            max_pilot_outbound = getattr(settings, "api_co_id_pilot_max_replies", 3)
             if _total_outbound_sent >= max_pilot_outbound:
                 _audit_log("OUTBOUND_DISPATCH", "OUTBOUND_BLOCKED_BUDGET", {
                     "wamid_hash": wamid_hash,

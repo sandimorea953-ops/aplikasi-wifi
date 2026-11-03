@@ -63,6 +63,7 @@ class Settings(BaseSettings):
     api_co_id_approval_reference: str | None = None
     api_co_id_consent_reference: str | None = None
     api_co_id_expires_at: str | None = None
+    api_co_id_pilot_max_replies: int = Field(default=3, ge=1, le=50)
     meta_app_secret: SecretStr | None = None
     meta_verify_token: SecretStr | None = None
     # Restricted official Meta test-number pilot; never enables commerce or H-1.

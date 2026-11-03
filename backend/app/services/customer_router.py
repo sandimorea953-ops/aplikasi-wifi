@@ -251,6 +251,7 @@ class CustomerSessionRouter:
         )
         buttons = [
             ("btn_quota", "Cek Kuota"),
+            ("btn_buy_more", "Beli Lagi"),
             ("btn_main_menu", "Menu Utama"),
         ]
         return buttons_message(body=body, buttons=buttons)
@@ -613,10 +614,24 @@ class CustomerSessionRouter:
                 self.last_interactive = self.get_menu_interactive()
                 return (self.get_menu_text(), "MENU_REPLY", self.state)
 
-        if sel in ("btn_cancel",):
-            self.state = "CATALOG"
-            self.last_interactive = self.get_packages_interactive()
-            return (self.get_packages_text(), "PACKAGES_REPLY", self.state)
+        if sel in ("btn_cancel", "btn_batal"):
+            self.state = "MENU"
+            self.last_interactive = self.get_menu_interactive()
+            return (self.get_menu_text(), "MENU_REPLY", self.state)
+
+        if sel in ("btn_back", "btn_kembali"):
+            if self.state == "PURCHASE":
+                self.state = "PACKAGE_DETAIL"
+                self.last_interactive = self.get_detail_interactive(self.last_selected_pkg)
+                return (self.get_detail_text(self.last_selected_pkg), "DETAIL_REPLY", self.state)
+            elif self.state == "PACKAGE_DETAIL":
+                self.state = "CATALOG"
+                self.last_interactive = self.get_packages_interactive()
+                return (self.get_packages_text(), "PACKAGES_REPLY", self.state)
+            else:
+                self.state = "MENU"
+                self.last_interactive = self.get_menu_interactive()
+                return (self.get_menu_text(), "MENU_REPLY", self.state)
 
         if sel in ("menu_quota", "btn_quota"):
             self.state = "QUOTA"
