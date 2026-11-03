@@ -13,8 +13,14 @@ Guarantees:
 - Inbound event filtering: message.received vs status receipts.
 - Direct integration with CustomerSessionRouter FSM.
 - Outbound dispatch via API.CO.ID (gated by api_co_id_mode).
+- Enterprise UNLIMITED conversation mode with robust rate limiting & guardrails.
+- WAMID deduplication & idempotency with TTL.
+- Webhook loop and self-message echo prevention.
+- HTTP retry with exponential backoff on transient errors.
+- Cost and usage monitoring with alert thresholds.
 - Audit trail logged to .private/api_co_id_live_audit.jsonl.
 """
+from collections import deque
 from datetime import datetime, timezone
 import hashlib
 import hmac
@@ -22,6 +28,7 @@ import json
 import logging
 from pathlib import Path
 import re
+import time
 from typing import Annotated
 import uuid
 
@@ -40,9 +47,152 @@ router = APIRouter(tags=["API.CO.ID Webhook"], include_in_schema=False)
 
 _ROOT = Path(__file__).resolve().parents[3]
 _AUDIT_LOG_FILE = _ROOT / ".private" / "api_co_id_live_audit.jsonl"
+
 _total_outbound_sent: int = 0
+_total_interactive_sent: int = 0
+_total_text_fallback_sent: int = 0
+_total_rate_limited: int = 0
+_total_inbound_processed: int = 0
+_cost_alert_triggered: bool = False
 _active_sessions: dict[str, CustomerSessionRouter] = {}
-_processed_wamids: set[str] = set()
+
+
+class WamidTracker:
+    """Tracks processed message IDs with TTL and bounded capacity."""
+
+    def __init__(self, ttl_seconds: float = 86400.0, max_capacity: int = 20000):
+        self.ttl_seconds = ttl_seconds
+        self.max_capacity = max_capacity
+        self._wamids: dict[str, float] = {}
+
+    def is_duplicate_or_record(self, wamid: str) -> bool:
+        now = time.time()
+        if wamid in self._wamids:
+            ts = self._wamids[wamid]
+            if now - ts <= self.ttl_seconds:
+                return True
+        self._wamids[wamid] = now
+        if len(self._wamids) > self.max_capacity:
+            cutoff = now - self.ttl_seconds
+            self._wamids = {w: t for w, t in self._wamids.items() if t > cutoff}
+            if len(self._wamids) > self.max_capacity:
+                sorted_items = sorted(self._wamids.items(), key=lambda x: x[1])
+                self._wamids = dict(sorted_items[len(sorted_items) // 2 :])
+        return False
+
+    def clear(self):
+        self._wamids.clear()
+
+
+class CustomerRateLimiter:
+    """Per-customer and global rate limiter for WhatsApp messaging."""
+
+    def __init__(
+        self,
+        per_minute: int = 20,
+        burst_limit: int = 5,
+        burst_window_seconds: float = 5.0,
+        global_per_second: float = 10.0,
+    ):
+        self.per_minute = per_minute
+        self.burst_limit = burst_limit
+        self.burst_window_seconds = burst_window_seconds
+        self.global_per_second = global_per_second
+        self._customer_history: dict[str, deque[float]] = {}
+        self._global_history: deque[float] = deque()
+
+    def check_and_record(
+        self,
+        customer_id: str,
+        per_minute: int | None = None,
+        burst_limit: int | None = None,
+        global_per_second: float | None = None,
+    ) -> tuple[bool, str]:
+        now = time.monotonic()
+        pm = per_minute if per_minute is not None else self.per_minute
+        bl = burst_limit if burst_limit is not None else self.burst_limit
+        gps = global_per_second if global_per_second is not None else self.global_per_second
+
+        # 1. Global throughput limiter (sliding 1-second window)
+        while self._global_history and now - self._global_history[0] > 1.0:
+            self._global_history.popleft()
+        if len(self._global_history) >= gps:
+            return False, "GLOBAL_RATE_LIMIT_EXCEEDED"
+
+        # 2. Per-customer sliding window (60 seconds)
+        history = self._customer_history.setdefault(customer_id, deque())
+        while history and now - history[0] > 60.0:
+            history.popleft()
+
+        # Burst check (within burst_window_seconds)
+        burst_count = sum(1 for t in history if now - t <= self.burst_window_seconds)
+        if burst_count >= bl:
+            return False, "CUSTOMER_BURST_LIMIT_EXCEEDED"
+
+        # Minute limit check
+        if len(history) >= pm:
+            return False, "CUSTOMER_MINUTE_RATE_LIMIT_EXCEEDED"
+
+        # Record event
+        self._global_history.append(now)
+        history.append(now)
+
+        # Periodic dictionary cleanup to prevent unbounded growth
+        if len(self._customer_history) > 5000:
+            empty_keys = [k for k, v in self._customer_history.items() if not v]
+            for k in empty_keys:
+                del self._customer_history[k]
+
+        return True, "ALLOWED"
+
+    def reset(self):
+        self._customer_history.clear()
+        self._global_history.clear()
+
+
+_wamid_tracker = WamidTracker()
+_rate_limiter = CustomerRateLimiter()
+
+
+def reset_webhook_state():
+    """Reset webhook in-memory counters, rate limiters, sessions, and deduplication for testing."""
+    global _total_outbound_sent, _total_interactive_sent, _total_text_fallback_sent
+    global _total_rate_limited, _total_inbound_processed, _cost_alert_triggered
+    _total_outbound_sent = 0
+    _total_interactive_sent = 0
+    _total_text_fallback_sent = 0
+    _total_rate_limited = 0
+    _total_inbound_processed = 0
+    _cost_alert_triggered = False
+    _active_sessions.clear()
+    _wamid_tracker.clear()
+    _rate_limiter.reset()
+
+
+def _post_with_retry(
+    client: httpx.Client,
+    url: str,
+    headers: dict,
+    json_body: dict,
+    max_retries: int = 2,
+    initial_backoff: float = 0.5,
+) -> httpx.Response:
+    """Send HTTP POST with exponential backoff on transient 5xx or network errors."""
+    attempt = 0
+    while True:
+        try:
+            resp = client.post(url, headers=headers, json=json_body)
+            if resp.status_code >= 500 and attempt < max_retries:
+                attempt += 1
+                time.sleep(initial_backoff * (2 ** (attempt - 1)))
+                continue
+            return resp
+        except (httpx.ConnectTimeout, httpx.ReadTimeout, httpx.NetworkError) as exc:
+            if attempt < max_retries:
+                attempt += 1
+                time.sleep(initial_backoff * (2 ** (attempt - 1)))
+                continue
+            raise exc
 
 
 def _mask_phone(phone: str | None) -> str:
@@ -83,10 +233,20 @@ def _audit_log(
         pass
 
 
-def get_or_create_router(recipient_e164: str, max_outbound: int = 60) -> CustomerSessionRouter:
+def get_or_create_router(
+    recipient_e164: str,
+    max_outbound: int = 60,
+    unlimited: bool = False,
+) -> CustomerSessionRouter:
     clean = re.sub(r"\D", "", recipient_e164)
     if clean not in _active_sessions:
-        _active_sessions[clean] = CustomerSessionRouter(recipient=clean, max_outbound=max_outbound)
+        _active_sessions[clean] = CustomerSessionRouter(
+            recipient=clean,
+            max_outbound=max_outbound,
+            unlimited=unlimited,
+        )
+    else:
+        _active_sessions[clean].unlimited = unlimited
     return _active_sessions[clean]
 
 
@@ -106,13 +266,21 @@ def get_config(request: Request) -> Settings:
 
 
 def get_pilot_budget_status(settings: Settings | None = None) -> dict:
+    mode = getattr(settings, "api_co_id_outbound_limit_mode", "LIMITED_PILOT") if settings else "LIMITED_PILOT"
     limit = getattr(settings, "api_co_id_pilot_max_replies", 3) if settings else 3
-    remaining = max(0, limit - _total_outbound_sent)
+    remaining = max(0, limit - _total_outbound_sent) if mode == "LIMITED_PILOT" else None
     return {
+        "limit_mode": mode,
         "sent": _total_outbound_sent,
-        "limit": limit,
+        "limit": limit if mode == "LIMITED_PILOT" else "UNLIMITED",
         "remaining": remaining,
-        "exhausted": _total_outbound_sent >= limit,
+        "exhausted": (_total_outbound_sent >= limit) if mode == "LIMITED_PILOT" else False,
+        "interactive_sent": _total_interactive_sent,
+        "text_fallback_sent": _total_text_fallback_sent,
+        "rate_limited_count": _total_rate_limited,
+        "inbound_processed": _total_inbound_processed,
+        "cost_alert_threshold": getattr(settings, "api_co_id_cost_alert_threshold", 500) if settings else 500,
+        "cost_alert_triggered": _cost_alert_triggered,
     }
 
 
@@ -128,8 +296,23 @@ def api_co_id_webhook_health(settings: Settings = Depends(get_config)):
         "secret_configured": bool(settings.api_co_id_webhook_secret),
         "phone_number_id": settings.api_co_id_phone_number_id,
         "mode": settings.api_co_id_mode,
+        "outbound_limit_mode": getattr(settings, "api_co_id_outbound_limit_mode", "LIMITED_PILOT"),
         "pilot_budget": get_pilot_budget_status(settings),
     }
+
+
+def _check_cost_alert(settings: Settings, corr_id: str | None = None):
+    global _cost_alert_triggered
+    cost_threshold = getattr(settings, "api_co_id_cost_alert_threshold", 500)
+    if _total_outbound_sent >= cost_threshold and not _cost_alert_triggered:
+        _cost_alert_triggered = True
+        _audit_log("COST_MONITORING", "COST_ALERT_THRESHOLD_REACHED", {
+            "sent_count": _total_outbound_sent,
+            "threshold": cost_threshold,
+        }, corr_id=corr_id, error_code="COST_ALERT")
+        logger.warning(
+            f"BiConnect Cost Alert: Outbound message count reached threshold ({_total_outbound_sent} >= {cost_threshold})"
+        )
 
 
 def process_api_co_id_webhook(
@@ -138,7 +321,8 @@ def process_api_co_id_webhook(
     settings: Settings,
     corr_id: str | None = None,
 ) -> dict:
-    global _total_outbound_sent
+    global _total_outbound_sent, _total_interactive_sent, _total_text_fallback_sent
+    global _total_rate_limited, _total_inbound_processed, _cost_alert_triggered
     corr_id = corr_id or uuid.uuid4().hex[:8]
 
     # 1. Size limit
@@ -198,18 +382,28 @@ def process_api_co_id_webhook(
         raise HTTPException(status_code=422, detail="Missing customer phone number")
 
     clean_customer = re.sub(r"\D", "", customer_phone)
+
+    # 6. Self-Message / Webhook Loop Prevention
+    sender_e164 = settings.api_co_id_sender_e164.get_secret_value() if settings.api_co_id_sender_e164 else None
+    clean_sender = re.sub(r"\D", "", sender_e164) if sender_e164 else ""
+    if clean_sender and clean_customer == clean_sender:
+        _audit_log("PARSE_PAYLOAD", "WEBHOOK_LOOP_SELF_MESSAGE_DROPPED", {
+            "sender": _mask_phone(clean_customer),
+            "reason": "self_message_echo_prevention",
+        }, corr_id=corr_id, error_code="LOOP_PREVENTED")
+        return {"status": "IGNORED", "reason": "self_message_loop_prevention"}
+
+    _total_inbound_processed += 1
+
+    # 7. Deduplication Check with WAMID Tracker
     wamid = raw.get("id") or data.get("message_id") or uuid.uuid4().hex
     wamid_hash = _hash_id(wamid)
 
-    # Deduplication check
-    if wamid in _processed_wamids:
+    if _wamid_tracker.is_duplicate_or_record(wamid):
         _audit_log("DEDUPLICATION", "INBOUND_MESSAGE_DUPLICATE_SKIPPED", {"wamid_hash": wamid_hash}, corr_id=corr_id)
         return {"status": "duplicate", "wamid_hash": wamid_hash}
-    _processed_wamids.add(wamid)
-    if len(_processed_wamids) > 10000:
-        _processed_wamids.clear()
 
-    # Extract text and interactive reply
+    # 8. Extract text and interactive reply
     raw_type = raw.get("type") or data.get("message_type") or "text"
     raw_text = ""
     selected_id = ""
@@ -265,8 +459,9 @@ def process_api_co_id_webhook(
         "context_id": _hash_id(context_id),
     }, corr_id=corr_id)
 
-    # 6. Process through CustomerSessionRouter
-    session_router = get_or_create_router(clean_customer)
+    # 9. Process through CustomerSessionRouter
+    is_unlimited = getattr(settings, "api_co_id_outbound_limit_mode", "LIMITED_PILOT") == "UNLIMITED"
+    session_router = get_or_create_router(clean_customer, unlimited=is_unlimited)
     reply_text, reply_phase, new_state = session_router.process_input(
         text=raw_text,
         selected_id=selected_id,
@@ -282,7 +477,7 @@ def process_api_co_id_webhook(
         "new_state": new_state,
     }, corr_id=corr_id, error_code=200)
 
-    # 7. Outbound Response Handling
+    # 10. Outbound Response Handling
     outbound_status = "NOT_ATTEMPTED"
     if reply_text or interactive_payload:
         # Check recipient allowlist (if configured)
@@ -301,22 +496,52 @@ def process_api_co_id_webhook(
 
         # Check mode: PILOT vs MOCK
         if settings.api_co_id_mode == "PILOT":
-            # Pilot budget guardrail: configurable via settings, defaults to 3 for safety
-            max_pilot_outbound = getattr(settings, "api_co_id_pilot_max_replies", 3)
-            if _total_outbound_sent >= max_pilot_outbound:
-                _audit_log("OUTBOUND_DISPATCH", "OUTBOUND_BLOCKED_BUDGET", {
-                    "wamid_hash": wamid_hash,
-                    "sent": _total_outbound_sent,
-                    "max_allowed": max_pilot_outbound,
-                }, corr_id=corr_id, error_code="BUDGET_EXHAUSTED")
-                return {
-                    "status": "ok",
-                    "event": event,
-                    "wamid_hash": wamid_hash,
-                    "reply_phase": reply_phase,
-                    "interactive_type": interactive_payload.get("type") if interactive_payload else None,
-                    "outbound_status": "BUDGET_EXHAUSTED",
-                }
+            limit_mode = getattr(settings, "api_co_id_outbound_limit_mode", "LIMITED_PILOT")
+
+            # A. LIMITED_PILOT Mode: Enforce fixed pilot budget
+            if limit_mode == "LIMITED_PILOT":
+                max_pilot_outbound = getattr(settings, "api_co_id_pilot_max_replies", 3)
+                if _total_outbound_sent >= max_pilot_outbound:
+                    _audit_log("OUTBOUND_DISPATCH", "OUTBOUND_BLOCKED_BUDGET", {
+                        "wamid_hash": wamid_hash,
+                        "sent": _total_outbound_sent,
+                        "max_allowed": max_pilot_outbound,
+                    }, corr_id=corr_id, error_code="BUDGET_EXHAUSTED")
+                    return {
+                        "status": "ok",
+                        "event": event,
+                        "wamid_hash": wamid_hash,
+                        "reply_phase": reply_phase,
+                        "interactive_type": interactive_payload.get("type") if interactive_payload else None,
+                        "outbound_status": "BUDGET_EXHAUSTED",
+                    }
+
+            # B. UNLIMITED Mode: Enforce per-customer & global rate limiters
+            elif limit_mode == "UNLIMITED":
+                allowed, reason = _rate_limiter.check_and_record(
+                    clean_customer,
+                    per_minute=getattr(settings, "api_co_id_customer_rate_limit_per_minute", 20),
+                    burst_limit=getattr(settings, "api_co_id_customer_burst_limit", 5),
+                    global_per_second=getattr(settings, "api_co_id_global_rate_limit_per_second", 10.0),
+                )
+                if not allowed:
+                    _total_rate_limited += 1
+                    _audit_log("OUTBOUND_DISPATCH", "OUTBOUND_RATE_LIMITED", {
+                        "wamid_hash": wamid_hash,
+                        "sender": _mask_phone(clean_customer),
+                        "reason": reason,
+                    }, corr_id=corr_id, error_code="RATE_LIMITED")
+                    return {
+                        "status": "ok",
+                        "event": event,
+                        "wamid_hash": wamid_hash,
+                        "reply_phase": reply_phase,
+                        "interactive_type": interactive_payload.get("type") if interactive_payload else None,
+                        "outbound_status": "RATE_LIMITED",
+                        "reason": reason,
+                    }
+
+            # Cost alert checked after incrementing outbound count
 
             # Real send via API.CO.ID HTTP API
             sender_e164 = settings.api_co_id_sender_e164.get_secret_value() if settings.api_co_id_sender_e164 else None
@@ -343,14 +568,17 @@ def process_api_co_id_webhook(
                                     "whatsapp_phone_number_id": phone_id,
                                     "interactive": interactive_payload,
                                 }
-                                resp = client.post(
-                                    "https://chat.api.co.id/api/v1/public/messages/send",
+                                resp = _post_with_retry(
+                                    client=client,
+                                    url="https://chat.api.co.id/api/v1/public/messages/send",
                                     headers={"Authorization": f"Bearer {api_key}"},
-                                    json=interactive_body,
+                                    json_body=interactive_body,
                                 )
                                 if resp.status_code == 200 and resp.json().get("success"):
                                     outbound_mid = resp.json().get("data", {}).get("message_id")
                                     _total_outbound_sent += 1
+                                    _check_cost_alert(settings, corr_id)
+                                    _total_interactive_sent += 1
                                     interactive_success = True
                                     outbound_status = "SENT_INTERACTIVE"
                                     _audit_log("OUTBOUND_DISPATCH", "OUTBOUND_INTERACTIVE_SENT", {
@@ -377,14 +605,18 @@ def process_api_co_id_webhook(
                                     "content": reply_text,
                                     "whatsapp_phone_number_id": phone_id,
                                 }
-                                resp_fb = client.post(
-                                    "https://chat.api.co.id/api/v1/public/messages/send",
+                                resp_fb = _post_with_retry(
+                                    client=client,
+                                    url="https://chat.api.co.id/api/v1/public/messages/send",
                                     headers={"Authorization": f"Bearer {api_key}"},
-                                    json=fallback_body,
+                                    json_body=fallback_body,
                                 )
                                 if resp_fb.status_code == 200 and resp_fb.json().get("success"):
                                     outbound_mid = resp_fb.json().get("data", {}).get("message_id")
                                     _total_outbound_sent += 1
+                                    _check_cost_alert(settings, corr_id)
+                                    if interactive_payload:
+                                        _total_text_fallback_sent += 1
                                     outbound_status = "SENT_TEXT_FALLBACK" if interactive_payload else "SENT_TEXT"
                                     _audit_log("OUTBOUND_DISPATCH", "OUTBOUND_TEXT_FALLBACK_SENT" if interactive_payload else "OUTBOUND_TEXT_SENT", {
                                         "wamid_hash": wamid_hash,
@@ -445,4 +677,3 @@ async def api_co_id_webhook_events(
         corr_id=corr_id,
     )
     return JSONResponse(status_code=200, content=result, headers={"X-Correlation-ID": corr_id})
-

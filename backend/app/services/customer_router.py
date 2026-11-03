@@ -75,10 +75,11 @@ MAIN_MENU_ROWS = [
 class CustomerSessionRouter:
     """Stateful conversation router for customer WhatsApp interaction."""
 
-    def __init__(self, recipient: str, max_outbound: int = 60):
+    def __init__(self, recipient: str, max_outbound: int = 60, unlimited: bool = False):
         self.packages = PACKAGES
         self.recipient = recipient
         self.max_outbound = max_outbound
+        self.unlimited = unlimited
         self.outbound_sent = 0
         self.state = "MENU"
         self.last_selected_pkg = PACKAGES[1]  # Default 5 GB
@@ -341,9 +342,14 @@ class CustomerSessionRouter:
     # TEXT FALLBACK BUILDERS
     # -------------------------------------------------------------------------
     def get_menu_text(self) -> str:
+        quota_header = (
+            "Status: Percakapan Aktif (Tanpa Batas)"
+            if self.unlimited
+            else f"Sisa Kuota UAT: {max(0, self.max_outbound - self.outbound_sent)} balasan"
+        )
         return (
             "🌟 *BiConnect — Menu Utama Layanan WiFi*\n"
-            f"Nomor Penguji: {mask_phone(self.recipient)} | Sisa Kuota UAT: {self.max_outbound - self.outbound_sent} balasan\n\n"
+            f"Nomor Penguji: {mask_phone(self.recipient)} | {quota_header}\n\n"
             "Selamat datang di BiConnect! Silakan pilih layanan yang ingin digunakan:\n"
             "1. 📦 *Katalog Paket Internet* (8 Paket, 5 Mbps)\n"
             "2. 🛒 *Beli Voucher WiFi* (Simulasi Order & Mock Payment)\n"

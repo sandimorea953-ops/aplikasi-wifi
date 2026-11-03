@@ -34,10 +34,12 @@ from app.core.config import Settings
 from app.domain.packages import PACKAGES
 from app.domain.interactive_messages import validate_wire
 from app.services.customer_router import CustomerSessionRouter, MAIN_MENU_ROWS
+from app.api.api_co_id_webhook import reset_webhook_state
 
 
 class WhatsAppInteractiveEndToEndTests(unittest.TestCase):
     def setUp(self):
+        reset_webhook_state()
         self.secret = "test_signing_secret_for_interactive_suite_445566"
         self.test_recipient = "62895618314660"
         self.sender = "6285121114667"
@@ -54,6 +56,9 @@ class WhatsAppInteractiveEndToEndTests(unittest.TestCase):
         self.app = create_app(self.settings)
         self.client = TestClient(self.app)
         self.router = CustomerSessionRouter(recipient=self.test_recipient, max_outbound=60)
+
+    def tearDown(self):
+        reset_webhook_state()
 
     def _sign(self, body_bytes: bytes) -> str:
         return hmac.new(self.secret.encode("utf-8"), body_bytes, hashlib.sha256).hexdigest()

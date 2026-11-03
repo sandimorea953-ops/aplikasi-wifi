@@ -16,6 +16,7 @@ test_modules = [
     "tests.test_biconnect_navigation",
     "tests.test_api_co_id_webhook_endpoint",
     "tests.test_whatsapp_interactive_end_to_end",
+    "tests.test_unlimited_whatsapp_mode",
     "tests.test_ai_policy_engine",
     "tests.test_ruijie_gate",
     "tests.test_doku_crypto",

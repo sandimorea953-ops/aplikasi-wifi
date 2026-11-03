@@ -64,6 +64,11 @@ class Settings(BaseSettings):
     api_co_id_consent_reference: str | None = None
     api_co_id_expires_at: str | None = None
     api_co_id_pilot_max_replies: int = Field(default=3, ge=1, le=50)
+    api_co_id_outbound_limit_mode: Literal['LIMITED_PILOT', 'UNLIMITED'] = 'LIMITED_PILOT'
+    api_co_id_customer_rate_limit_per_minute: int = Field(default=20, ge=1, le=1000)
+    api_co_id_customer_burst_limit: int = Field(default=5, ge=1, le=200)
+    api_co_id_global_rate_limit_per_second: float = Field(default=10.0, ge=0.5, le=200.0)
+    api_co_id_cost_alert_threshold: int = Field(default=500, ge=10, le=100000)
     meta_app_secret: SecretStr | None = None
     meta_verify_token: SecretStr | None = None
     # Restricted official Meta test-number pilot; never enables commerce or H-1.
