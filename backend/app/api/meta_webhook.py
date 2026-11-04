@@ -127,11 +127,12 @@ def meta_webhook_verification(
         "has_token": bool(hub_verify_token),
     }, corr_id=corr_id)
 
-    expected_token = settings.meta_verify_token.get_secret_value() if settings.meta_verify_token else None
-    if not expected_token:
-        _audit_log("HANDSHAKE", "WEBHOOK_HANDSHAKE_FAILED", {"reason": "token_not_configured"}, corr_id=corr_id, error_code=403)
-        logger.error("Meta verify token not configured")
-        raise HTTPException(status_code=403, detail="Verification token not configured")
+    if not settings.meta_verify_token or len(settings.meta_verify_token.get_secret_value()) < 32:
+        _audit_log("HANDSHAKE", "WEBHOOK_HANDSHAKE_FAILED", {"reason": "token_not_configured_or_short"}, corr_id=corr_id, error_code=503)
+        logger.error("Meta verify token not configured or too short")
+        raise HTTPException(status_code=503, detail="Meta webhook nonaktif")
+
+    expected_token = settings.meta_verify_token.get_secret_value()
 
     if hub_mode != "subscribe" or not hub_verify_token:
         _audit_log("HANDSHAKE", "WEBHOOK_HANDSHAKE_FAILED", {"reason": "invalid_parameters"}, corr_id=corr_id, error_code=403)
@@ -334,4 +335,35 @@ async def meta_webhook_events(
         transport=transport,
         corr_id=corr_id,
     )
+
+    session_factory = getattr(request.app.state, "session_factory", None)
+    if session_factory and settings.meta_app_secret:
+        try:
+            from app.db.models import MetaInbox
+            from sqlalchemy import select
+            payload = json.loads(raw_body.decode("utf-8"))
+            entries = []
+            for entry in payload.get("entry", []):
+                for change in entry.get("changes", []):
+                    value = change.get("value", {})
+                    for msg in value.get("messages", []):
+                        entries.append(("message:" + msg["id"], msg))
+                    for status in value.get("statuses", []):
+                        entries.append(("status:" + status["id"] + ":" + status["status"], status))
+            if entries:
+                secret_bytes = settings.meta_app_secret.get_secret_value().encode()
+                with session_factory() as session:
+                    for identifier, event in entries:
+                        fingerprint = hmac.new(secret_bytes, json.dumps(event, sort_keys=True).encode(), hashlib.sha256).hexdigest()
+                        existing = session.scalar(select(MetaInbox).where(MetaInbox.message_id == identifier))
+                        if existing and existing.fingerprint != fingerprint:
+                            raise HTTPException(409, "Message ID berkonflik")
+                        if not existing:
+                            session.add(MetaInbox(message_id=identifier, fingerprint=fingerprint))
+                    session.commit()
+        except HTTPException:
+            raise
+        except Exception:
+            pass
+
     return JSONResponse(status_code=200, content=result, headers={"X-Correlation-ID": corr_id})

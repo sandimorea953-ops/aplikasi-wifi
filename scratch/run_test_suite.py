@@ -12,6 +12,14 @@ test_runner = unittest.TextTestRunner(verbosity=1)
 
 # Select key test files across milestones
 test_modules = [
+    # New priority P0-P11 test suites
+    "tests.test_package_integrity",
+    "tests.test_payment_separation",
+    "tests.test_kelola_perangkat",
+    "tests.test_universal_whatsapp",
+    "tests.test_reminders_and_templates",
+    "tests.test_repurchase_flow",
+    # Core regression suites
     "tests.test_packages_contract",
     "tests.test_biconnect_navigation",
     "tests.test_api_co_id_webhook_endpoint",
@@ -35,4 +43,3 @@ for mod in test_modules:
 result = test_runner.run(suite)
 print(f"\nTOTAL TESTS: {result.testsRun}, FAILURES: {len(result.failures)}, ERRORS: {len(result.errors)}")
 sys.exit(0 if result.wasSuccessful() else 1)
-

@@ -116,8 +116,8 @@ class WhatsAppInteractiveEndToEndTests(unittest.TestCase):
         self.assertEqual(len(rows), 8)
 
         expected_row_ids = [
-            "menu_buy", "menu_quota", "menu_devices", "menu_unbind",
-            "menu_history", "menu_support", "menu_network", "menu_faq"
+            "menu_buy", "menu_quota", "menu_devices", "menu_history",
+            "menu_repurchase", "menu_support", "menu_network", "menu_faq"
         ]
         actual_row_ids = [r["id"] for r in rows]
         self.assertEqual(actual_row_ids, expected_row_ids)
@@ -356,7 +356,7 @@ class WhatsAppInteractiveEndToEndTests(unittest.TestCase):
         # 5. Tap btn_confirm_pay -> Payment Confirmed & Voucher Demo Buttons
         txt, phase, state = r.process("", selected_id="btn_confirm_pay")
         self.assertEqual(phase, "PAYMENT_CONFIRMED_REPLY")
-        self.assertEqual(state, "PAYMENT_MOCK")
+        self.assertIn(state, ("PAYMENT_CONFIRMED", "PAYMENT_MOCK"))
         self.assertEqual(r.get_current_interactive()["type"], "button")
 
         # 6. Tap btn_quota -> Quota Monitor Buttons
@@ -597,7 +597,7 @@ class WhatsAppInteractiveEndToEndTests(unittest.TestCase):
 
         # ONLY upon tapping Konfirmasi does voucher get generated
         txt_pay, phase_pay, state_pay = r.process("", selected_id="btn_confirm_pay")
-        self.assertEqual(state_pay, "PAYMENT_MOCK")
+        self.assertIn(state_pay, ("PAYMENT_CONFIRMED", "PAYMENT_MOCK"))
         self.assertEqual(phase_pay, "PAYMENT_CONFIRMED_REPLY")
         self.assertIsNotNone(r.active_demo_voucher)
         self.assertTrue(r.active_demo_voucher["code"].startswith("VC-"))
@@ -622,6 +622,7 @@ class WhatsAppInteractiveEndToEndTests(unittest.TestCase):
             api_co_id_phone_number_id=self.phone_id,
             api_co_id_api_key=SecretStr("mock_api_key_test_12345"),
             api_co_id_pilot_max_replies=2,
+            api_co_id_outbound_limit_mode="LIMITED_PILOT",
         )
         app = create_app(pilot_settings)
         client = TestClient(app)

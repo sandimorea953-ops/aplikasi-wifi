@@ -16,26 +16,97 @@ class InternetPackage(BaseModel):
     max_devices: int = Field(default=1, ge=1, le=3)
     speed_mbps: int = Field(default=5, ge=5, le=5)
 
+    @property
+    def quota_bytes(self) -> int:
+        return self.quota_mb * 1024 * 1024
 
-PACKAGES: tuple[InternetPackage, ...] = tuple(
+    @property
+    def duration_seconds(self) -> int:
+        return self.duration_minutes * 60
+
+
+PACKAGES: tuple[InternetPackage, ...] = (
     InternetPackage(
-        code=code, price_idr=price, user_group_id=group,
-        quota_mb=quota, duration_minutes=duration,
-    )
-    for code, price, group, quota, duration in (
-        ("30HARI_80GB", 100000, 430305, 81920, 43200),
-        ("14HARI_50GB", 65000, 430316, 51200, 20160),
-        ("7HARI_25GB", 40000, 430317, 25600, 10080),
-        ("3HARI_12GB", 22000, 484370, 12288, 4320),
-        ("1HARI_5GB", 11000, 436676, 5120, 1440),
-        ("8JAM_2GB", 6000, 430324, 2048, 480),
-    )
+        code="30HARI_80GB",
+        price_idr=100000,
+        user_group_id=430305,
+        quota_mb=81920,
+        duration_minutes=43200,
+        max_devices=1,
+    ),
+    InternetPackage(
+        code="14HARI_50GB",
+        price_idr=65000,
+        user_group_id=430316,
+        quota_mb=51200,
+        duration_minutes=20160,
+        max_devices=1,
+    ),
+    InternetPackage(
+        code="7HARI_25GB",
+        price_idr=40000,
+        user_group_id=430317,
+        quota_mb=25600,
+        duration_minutes=10080,
+        max_devices=1,
+    ),
+    InternetPackage(
+        code="3HARI_12GB",
+        price_idr=22000,
+        user_group_id=484370,
+        quota_mb=12288,
+        duration_minutes=4320,
+        max_devices=1,
+    ),
+    InternetPackage(
+        code="1HARI_5GB",
+        price_idr=11000,
+        user_group_id=436676,
+        quota_mb=5120,
+        duration_minutes=1440,
+        max_devices=1,
+    ),
+    InternetPackage(
+        code="8JAM_2GB",
+        price_idr=6000,
+        user_group_id=430324,
+        quota_mb=2048,
+        duration_minutes=480,
+        max_devices=1,
+    ),
+    InternetPackage(
+        code="30HARI_140GB_2HP",
+        display_name="140 GB · 2 HP · 30 Hari",
+        price_idr=150000,
+        quota_mb=143360,
+        duration_minutes=43200,
+        max_devices=2,
+        shared_quota=True,
+        mock_only=True,
+    ),
+    InternetPackage(
+        code="30HARI_190GB_3HP",
+        display_name="190 GB · 3 HP · 30 Hari",
+        price_idr=200000,
+        quota_mb=194560,
+        duration_minutes=43200,
+        max_devices=3,
+        shared_quota=True,
+        mock_only=True,
+    ),
 )
 
+PACKAGE_BY_CODE: dict[str, InternetPackage] = {p.code: p for p in PACKAGES}
 
-PACKAGES += (
-    InternetPackage(code='30HARI_140GB_2HP',display_name='140 GB · 2 HP · 30 Hari',price_idr=150000,
-        quota_mb=143360,duration_minutes=43200,max_devices=2,shared_quota=True,mock_only=True),
-    InternetPackage(code='30HARI_190GB_3HP',display_name='190 GB · 3 HP · 30 Hari',price_idr=200000,
-        quota_mb=194560,duration_minutes=43200,max_devices=3,shared_quota=True,mock_only=True),
-)
+
+def get_package_by_code(code: str | None) -> InternetPackage | None:
+    if not code:
+        return None
+    clean = code.strip().upper()
+    if clean in PACKAGE_BY_CODE:
+        return PACKAGE_BY_CODE[clean]
+    # Check case-insensitively
+    for p in PACKAGES:
+        if p.code.upper() == clean:
+            return p
+    return None

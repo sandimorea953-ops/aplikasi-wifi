@@ -115,3 +115,38 @@ In the API.CO.ID CRM Dashboard (`https://crm.api.co.id`):
 - The backend verifies HMAC-SHA256, deduplicates the WAMID, invokes `CustomerSessionRouter`, and returns the 8-Service Main Menu via API.CO.ID REST API.
 - Monitor audit logs in `.private/api_co_id_live_audit.jsonl`.
 
+---
+
+## 4. Prosedur Operasional Transaksi Presisi, Kelola Perangkat, dan Pengingat Otomatis
+
+### A. Integritas Transaksi & Validasi Silang (P0 & P1)
+1. **Penerbitan Voucher Resmi:**
+   Sistem mewajibkan validasi silang lima dimensi (`validate_order_voucher_match()`). Paket 190 GB tidak akan pernah menerbitkan voucher 2 GB.
+2. **Pemisahan Tahapan Pembayaran:**
+   Status pesanan terikat dalam urutan `DRAFT` (pemilihan paket) $\rightarrow$ `WAITING_PAYMENT` (permintaan bayar QRIS) $\rightarrow$ `PAID / FULFILLED` (verifikasi pelunasan).
+   Voucher resmi hanya diterbitkan setelah status transaksi `PAID`.
+3. **Database Vault Transaksi:**
+   Data pesanan, alokasi voucher, preferensi notifikasi, dan antrian unbind tersimpan pada `.private/customer_vault.sqlite`. Jangan menghapus berkas ini.
+
+### B. Prosedur Operasional Kelola Perangkat & Antrian Unbind (P2 & P4)
+1. **Kebijakan Unbind Ruijie Cloud:**
+   Berdasarkan audit Ruijie Cloud API Reference Manual V2.0.3 (27 Mei 2026), vendor tidak menyediakan endpoint publik OpenAPI untuk pelepasan MAC address voucher secara otomatis (`UNBIND_API_NOT_VERIFIED`). Parameter `BICONNECT_RUIJIE_VOUCHER_UNBIND_ENABLED=false` wajib dipertahankan.
+2. **Penanganan Permintaan Unbind:**
+   Saat pelanggan meminta ganti perangkat/unbind via WhatsApp, sistem merekam tiket ke antrian admin (`device_unbind_requests`).
+   Operator dapat memeriksa antrian permintaan pelepasan MAC melalui kueri SQLite:
+   ```powershell
+   .\backend\.venv\Scripts\python.exe -c "import sqlite3; conn = sqlite3.connect('.private/customer_vault.sqlite'); print(conn.execute('SELECT * FROM device_unbind_requests ORDER BY created_at DESC LIMIT 10').fetchall())"
+   ```
+   Bila diperlukan pelepasan manual pada perangkat fisik, operator membuka Ruijie Cloud Web Console $\rightarrow$ Clients $\rightarrow$ cari MAC address $\rightarrow$ lakukan Disconnect/Unbind.
+
+### C. Pemantauan & Operasional Pengingat Otomatis (Auto Reminders)
+1. **Ambang Batas Kuota 10%:**
+   Evaluator otomatis memeriksa sisa kuota. Jika $\le 10\%$, notifikasi dikirimkan menggunakan template resmi `biconnect_quota_low_10`.
+2. **Ambang Batas Masa Aktif H-1:**
+   Jika masa berlaku voucher $\le 24$ jam (dan belum kedaluwarsa), notifikasi dikirimkan menggunakan template `biconnect_expiry_h1`.
+3. **Ledger Deduplikasi:**
+   Tabel `reminders_sent_ledger` memastikan setiap jenis pengingat hanya dikirimkan satu kali per siklus masa aktif voucher.
+4. **Preferensi Pelanggan (Consent):**
+   Pelanggan dapat mengirim pesan `STOP NOTIF` untuk berhenti menerima pengingat, atau `AKTIFKAN NOTIF` untuk mengaktifkan kembali.
+
+

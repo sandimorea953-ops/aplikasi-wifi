@@ -34,6 +34,7 @@ class TestMetaWhatsAppE2E(unittest.TestCase):
         self.verify_token = "biconnect-meta-verify-token-secure"
         self.settings = Settings(
             environment="test",
+            meta_provider_mode="PILOT",
             meta_app_secret=self.app_secret,
             meta_verify_token=self.verify_token,
             meta_phone_number_id="109283746",
@@ -95,16 +96,16 @@ class TestMetaWhatsAppE2E(unittest.TestCase):
         self.assertEqual(res["status"], "ok")
         out1 = self.dispatched_messages[-1]["text"]["body"]
         self.assertIn("Menu Utama Layanan WiFi", out1)
-        self.assertIn("Katalog Paket Internet", out1)
-        self.assertIn("Beli Voucher", out1)
-        self.assertIn("Cek Kuota", out1)
+        self.assertIn("Beli Voucher WiFi", out1)
+        self.assertIn("Cek Kuota & Masa Aktif", out1)
+        self.assertIn("Kelola Perangkat", out1)
 
-        # 2. Katalog 8 Paket Internet
+        # 2. Katalog 8 Paket Internet (Choice 1 opens catalog)
         self._send_inbound("1")
         out2 = self.dispatched_messages[-1]["text"]["body"]
         self.assertIn("Katalog 8 Paket Internet", out2)
         self.assertIn("Rp11.000", out2)  # 5GB canonical price
-        self.assertIn("MOCK ONLY", out2)  # Multi-device mock note
+        self.assertIn("190 GB / 30 Hari (3 HP)", out2)
 
         # 3. Detail Paket: Pilihan 5 di dalam katalog harus membuka 50 GB / 14 hari
         self._send_inbound("5")
@@ -112,70 +113,74 @@ class TestMetaWhatsAppE2E(unittest.TestCase):
         self.assertIn("14HARI_50GB", out3)
         self.assertIn("Rp65.000", out3)
         self.assertIn("50 GB", out3)
-        self.assertIn("14 hari", out3)
+        self.assertIn("14 Hari", out3)
 
         # 4. Pembelian Paket Voucher (Simulasi Order)
-        self._send_inbound("1")  # Choice 1 in detail is 'Beli'
+        self._send_inbound("Beli")  # Choice 'Beli'
         out4 = self.dispatched_messages[-1]["text"]["body"]
-        self.assertIn("SIMULASI PEMBELIAN VOUCHER", out4)
-        self.assertIn("ORD-SIM-", out4)
-        self.assertIn("14HARI_50GB", out4)
+        self.assertIn("KONFIRMASI PESANAN VOUCHER", out4)
+        self.assertIn("ORD-", out4)
+        self.assertIn("50 GB / 14 Hari", out4)
 
         # 5 & 6. Pembuatan Order & Pembayaran Sandbox -> Penerbitan Voucher Demo
         self._send_inbound("BAYAR")
         out5 = self.dispatched_messages[-1]["text"]["body"]
-        self.assertIn("SIMULASI PEMBAYARAN BERHASIL (MOCK)", out5)
+        self.assertIn("SIMULASI PEMBAYARAN BERHASIL", out5)
         self.assertIn("VC-50GB-", out5)
         self.assertIn("BiConnect Hotspot", out5)
 
-        # 7. Cek Kuota & Masa Aktif
-        self._send_inbound("3")  # Choice 3 is Cek Kuota
+        # 7. Cek Kuota & Masa Aktif (Choice 2 from Menu)
+        self._send_inbound("Menu")
+        self._send_inbound("2")
         out6 = self.dispatched_messages[-1]["text"]["body"]
         self.assertIn("CEK KUOTA & MASA AKTIF", out6)
         self.assertIn("VC-50GB-", out6)
-        self.assertIn("AKTIF (MOCK)", out6)
+        self.assertIn("Sisa Kuota:", out6)
 
-        # 8. Perangkat Terhubung (MAC)
-        self._send_inbound("Menu")  # Reset to menu
-        self._send_inbound("4")     # Choice 4 is Perangkat
-        out7 = self.dispatched_messages[-1]["text"]["body"]
-        self.assertIn("PERANGKAT TERHUBUNG", out7)
-        self.assertIn("02:00:***:12:34", out7)
-
-        # 9. Pengajuan Unbind MAC (Simulasi Tiket, Ruijie write blocked)
-        self._send_inbound("5")
-        out8 = self.dispatched_messages[-1]["text"]["body"]
-        self.assertIn("PERMINTAAN UNBIND MAC (SIMULASI)", out8)
-        self.assertIn("UNBIND-REF-", out8)
-        self.assertIn("BLOCKED AS DESIGNED", out8)
-
-        # 10. Riwayat Transaksi
+        # 8. Kelola Perangkat (Choice 3 from Menu)
         self._send_inbound("Menu")
-        self._send_inbound("6")     # Choice 6 is Riwayat
+        self._send_inbound("3")
+        out7 = self.dispatched_messages[-1]["text"]["body"]
+        self.assertIn("KELOLA PERANGKAT", out7)
+        self.assertIn("MAC Terikat:", out7)
+
+        # 9. Pengajuan Unbind MAC (Choice 'Unbind' in Kelola Perangkat then 'Ya')
+        self._send_inbound("Unbind")
+        out8_prompt = self.dispatched_messages[-1]["text"]["body"]
+        self.assertIn("PERMINTAAN LEPAS MAC", out8_prompt)
+        self._send_inbound("Ya")
+        out8 = self.dispatched_messages[-1]["text"]["body"]
+        self.assertIn("PERMINTAAN LEPAS MAC BERHASIL", out8)
+        self.assertIn("UNB-", out8)
+
+        # 10. Riwayat Transaksi (Choice 4 from Menu)
+        self._send_inbound("Menu")
+        self._send_inbound("4")
         out9 = self.dispatched_messages[-1]["text"]["body"]
-        self.assertIn("RIWAYAT TRANSAKSI (SIMULASI)", out9)
+        self.assertIn("RIWAYAT TRANSAKSI", out9)
         self.assertIn("ORD-SIM-", out9)
 
-        # 11. Pembelian Ulang (Repurchase)
-        self._send_inbound("7")     # Choice 7 is Beli Lagi
-        out10 = self.dispatched_messages[-1]["text"]["body"]
-        self.assertIn("PEMBELIAN KEMBALI (REPURCHASE SIMULASI)", out10)
-
-        # 12. Menu Bantuan & Admin Guard
+        # 11. Pembelian Ulang (Repurchase, Choice 5 from Menu)
         self._send_inbound("Menu")
-        self._send_inbound("8")     # Choice 8 is Bantuan
+        self._send_inbound("5")
+        out10 = self.dispatched_messages[-1]["text"]["body"]
+        self.assertIn("BELI LAGI / PERPANJANG", out10)
+
+        # 12. Menu Bantuan & Admin Guard (Choice 6 from Menu)
+        self._send_inbound("Menu")
+        self._send_inbound("6")
         out11 = self.dispatched_messages[-1]["text"]["body"]
-        self.assertIn("BANTUAN PELANGGAN BICONNECT", out11)
-        self.assertIn("085121114667", out11)
+        self.assertIn("BANTUAN & CS BICONNECT", out11)
+        self.assertIn("0851-2111-4667", out11)
 
         # Negative Security Test: Admin command from customer number MUST be denied
         self._send_inbound("RINGKASAN_JARINGAN")
         out12 = self.dispatched_messages[-1]["text"]["body"]
         self.assertIn("AKSES DITOLAK", out12)
-        self.assertIn("Nomor Pelanggan Penguji", out12)
+        self.assertIn("nomor operator terdaftar", out12)
 
-        # Verify exact message count (15 inbound -> 15 outbound)
-        self.assertEqual(len(self.dispatched_messages), 15)
+        # Verify dispatched messages count matches all inbound requests
+        self.assertEqual(len(self.dispatched_messages), 18)
 
 
 if __name__ == "__main__":

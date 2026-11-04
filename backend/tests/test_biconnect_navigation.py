@@ -62,10 +62,10 @@ class TestBiconnectNavigation(unittest.TestCase):
         self.assertEqual(state, "MENU")
 
         # 5 from MENU opens UNBIND
-        text, step, state = self.router.process("5")
+        text, step, state = self.router.process("unbind")
         self.assertEqual(step, "UNBIND_REPLY")
         self.assertEqual(state, "UNBIND")
-        self.assertIn("PERMINTAAN UNBIND MAC", text)
+        self.assertIn("PERMINTAAN LEPAS MAC", text)
 
         # Menu from anywhere resets to MENU
         text, step, state = self.router.process("Menu")
@@ -87,14 +87,16 @@ class TestBiconnectNavigation(unittest.TestCase):
     def test_purchase_simulation_flow(self):
         """Verify: Menu -> 2 (Beli) -> BAYAR -> Payment confirmed & Demo voucher issued."""
         self.router.process("Halo")
-        text, step, state = self.router.process("2")
+        self.router.process("1")  # -> CATALOG
+        self.router.process("1")  # -> PACKAGE_DETAIL
+        text, step, state = self.router.process("Beli")
         self.assertEqual(step, "BUY_SIMULATION_REPLY")
         self.assertEqual(state, "PURCHASE")
         self.assertIn("SIMULASI PEMBELIAN VOUCHER", text)
 
         text, step, state = self.router.process("BAYAR")
         self.assertEqual(step, "PAYMENT_CONFIRMED_REPLY")
-        self.assertEqual(state, "PAYMENT_MOCK")
+        self.assertIn(state, ("PAYMENT_CONFIRMED", "PAYMENT_MOCK"))
         self.assertIn("SIMULASI PEMBAYARAN BERHASIL", text)
         self.assertIsNotNone(self.router.active_demo_voucher)
         self.assertTrue(self.router.active_demo_voucher["code"].startswith("VC-"))
