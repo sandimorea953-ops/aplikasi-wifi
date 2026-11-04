@@ -193,6 +193,52 @@ class AdminTests(unittest.TestCase):
             response=self.get('/network-clients');self.assertEqual(response.status_code,503)
             wire.assert_not_called();self.assertNotIn('items',response.json())
 
+    def test_admin_unbind_tickets_and_vault_summary(self):
+        from app.domain.customer_store import get_customer_store
+        store = get_customer_store()
+        store.clear_all()
+        req_id = store.create_unbind_request(
+            customer_phone="62895618314660",
+            voucher_code="VC-TEST-ADMIN-01",
+            mac_address="00:1A:2B:3C:D4:E5",
+            action_token="TOK-ADM",
+            status="UNBIND_REQUESTED",
+            notes="Customer initial request",
+        )
+        # 1. Unauthenticated gets 401
+        self.assertEqual(self.client.get('/admin/unbind-tickets').status_code, 401)
+        self.assertEqual(self.client.get('/admin/customer-vault-summary').status_code, 401)
+
+        # 2. Authenticated gets 200
+        res = self.get('/unbind-tickets')
+        self.assertEqual(res.status_code, 200)
+        data = res.json()
+        self.assertGreaterEqual(data['total'], 1)
+        self.assertEqual(data['items'][0]['request_id'], req_id)
+
+        # 3. Detail
+        res_det = self.get(f'/unbind-tickets/{req_id}')
+        self.assertEqual(res_det.status_code, 200)
+        self.assertEqual(res_det.json()['voucher_code'], 'VC-TEST-ADMIN-01')
+
+        # 4. Vault summary
+        res_sum = self.get('/customer-vault-summary')
+        self.assertEqual(res_sum.status_code, 200)
+        sum_data = res_sum.json()
+        self.assertIn('vault_storage', sum_data)
+        self.assertGreaterEqual(sum_data['unbind_tickets']['total'], 1)
+
+        # 5. Start processing
+        res_proc = self.client.post(f'/admin/unbind-tickets/{req_id}/start?operator_id=OP-ADMIN', auth=self.auth)
+        self.assertEqual(res_proc.status_code, 200)
+        self.assertEqual(res_proc.json()['ticket']['status'], 'UNBIND_PROCESSING')
+
+        # 6. Verify and complete
+        res_comp = self.client.post(f'/admin/unbind-tickets/{req_id}/verify-and-complete?operator_id=OP-ADMIN', auth=self.auth)
+        self.assertEqual(res_comp.status_code, 200)
+        self.assertTrue(res_comp.json()['verified'])
+        self.assertEqual(res_comp.json()['ticket']['status'], 'COMPLETED_VERIFIED')
+
 @unittest.skipUnless(os.getenv('BICONNECT_TEST_POSTGRES_URL'),'PostgreSQL test URL not configured')
 class PostgreSQLAdminTests(AdminTests):
     postgres_url=os.getenv('BICONNECT_TEST_POSTGRES_URL')

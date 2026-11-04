@@ -158,3 +158,95 @@ def network_devices(request: Request,common_type: Literal['AP','Switch','Gateway
 def network_clients(request: Request,page_index: int=Query(0,ge=0),page_size: int=Query(20,ge=1,le=200)):
     from app.services.network_inventory import read_network
     return read_network(request.app.state.settings,'clients',page_index=page_index,page_size=page_size)
+
+@router.get('/unbind-tickets')
+def unbind_tickets(status: str | None = None):
+    from app.domain.customer_store import get_customer_store
+    store = get_customer_store()
+    items = store.get_unbind_requests_by_status(status=status)
+    return {"total": len(items), "items": items}
+
+
+@router.get('/unbind-tickets/{request_id}')
+def unbind_ticket_detail(request_id: str):
+    from app.domain.customer_store import get_customer_store
+    store = get_customer_store()
+    ticket = store.get_unbind_request_by_id(request_id)
+    if not ticket:
+        raise HTTPException(404, f"Unbind request '{request_id}' not found")
+    return ticket
+
+
+@router.post('/unbind-tickets/{request_id}/start')
+def start_processing_unbind(request_id: str, operator_id: str = Query('ADMIN-CONSOLE'), notes: str = ''):
+    from app.domain.customer_store import get_customer_store
+    store = get_customer_store()
+    try:
+        updated = store.operator_start_processing_unbind(request_id, operator_id=operator_id, notes=notes)
+        return {"status": "SUCCESS", "ticket": updated}
+    except ValueError as e:
+        raise HTTPException(404, str(e))
+
+
+@router.post('/unbind-tickets/{request_id}/verify-and-complete')
+def verify_and_complete_unbind(
+    request_id: str,
+    ruijie_telemetry_macs: list[str] = Query(default_factory=list),
+    operator_id: str = Query('ADMIN-CONSOLE'),
+    notes: str = '',
+):
+    from app.domain.customer_store import get_customer_store
+    store = get_customer_store()
+    try:
+        ok, msg, updated = store.operator_verify_and_complete_unbind(
+            request_id=request_id,
+            operator_id=operator_id,
+            ruijie_telemetry_macs=ruijie_telemetry_macs,
+            notes=notes,
+        )
+        return {"verified": ok, "message": msg, "ticket": updated}
+    except ValueError as e:
+        raise HTTPException(404, str(e))
+
+
+@router.post('/unbind-tickets/{request_id}/reject')
+def reject_unbind(request_id: str, reason: str = Query(..., min_length=3), operator_id: str = Query('ADMIN-CONSOLE')):
+    from app.domain.customer_store import get_customer_store
+    store = get_customer_store()
+    try:
+        updated = store.operator_reject_unbind(request_id, operator_id=operator_id, reason=reason)
+        return {"status": "REJECTED", "ticket": updated}
+    except ValueError as e:
+        raise HTTPException(404, str(e))
+
+
+@router.get('/customer-vault-summary')
+def customer_vault_summary():
+    from app.domain.customer_store import get_customer_store
+    from app.services.reminder_service import ReminderSchedulerWorker
+    store = get_customer_store()
+    scheduler = ReminderSchedulerWorker.get_instance()
+
+    with store._get_connection() as conn:
+        orders_count = conn.execute("SELECT COUNT(*) FROM customer_orders").fetchone()[0]
+        vouchers_count = conn.execute("SELECT COUNT(*) FROM customer_vouchers").fetchone()[0]
+        unbind_total = conn.execute("SELECT COUNT(*) FROM device_unbind_requests").fetchone()[0]
+        unbind_pending = conn.execute("SELECT COUNT(*) FROM device_unbind_requests WHERE status IN ('UNBIND_REQUESTED', 'PENDING_OPERATOR')").fetchone()[0]
+        unbind_processing = conn.execute("SELECT COUNT(*) FROM device_unbind_requests WHERE status = 'UNBIND_PROCESSING'").fetchone()[0]
+        unbind_verified = conn.execute("SELECT COUNT(*) FROM device_unbind_requests WHERE status = 'COMPLETED_VERIFIED'").fetchone()[0]
+        reminders_sent = conn.execute("SELECT COUNT(*) FROM reminders_sent_ledger").fetchone()[0]
+
+    return {
+        "vault_storage": "SQLite (.private/customer_vault.sqlite)",
+        "orders_count": orders_count,
+        "vouchers_count": vouchers_count,
+        "unbind_tickets": {
+            "total": unbind_total,
+            "pending_operator": unbind_pending,
+            "processing": unbind_processing,
+            "completed_verified": unbind_verified,
+        },
+        "reminders_sent_count": reminders_sent,
+        "reminder_scheduler_status": scheduler.get_status(),
+    }
+

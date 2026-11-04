@@ -1,20 +1,21 @@
 """Safe Migration Utility: Customer Vault (SQLite -> PostgreSQL).
 
 Transfers data from .private/customer_vault.sqlite to PostgreSQL without data loss.
-Can be executed repeatedly (idempotent ON CONFLICT DO NOTHING).
+Can be executed repeatedly (idempotent ON CONFLICT DO NOTHING / UPDATE).
+Synchronized with CustomerDataStore schema including operator lifecycle,
+durable rate limit logs, and multi-worker concurrency locks.
 """
 import argparse
 import json
 import logging
+from pathlib import Path
 import sqlite3
 import sys
-from pathlib import Path
 
 BACKEND = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BACKEND))
 
 from sqlalchemy import create_engine, text
-from sqlalchemy.engine.url import make_url
 
 from app.core.config import get_settings
 
@@ -68,25 +69,44 @@ CREATE TABLE IF NOT EXISTS device_unbind_requests (
     mac_address VARCHAR(32) NOT NULL,
     action_token VARCHAR(64) NOT NULL,
     status VARCHAR(32) NOT NULL,
-    reason VARCHAR(128) NOT NULL,
-    created_at VARCHAR(64) NOT NULL
+    created_at VARCHAR(64) NOT NULL,
+    resolved_at VARCHAR(64),
+    notes TEXT,
+    operator_id VARCHAR(64),
+    verified_at VARCHAR(64)
 );
 CREATE INDEX IF NOT EXISTS ix_unbind_phone ON device_unbind_requests (customer_phone, created_at DESC);
+CREATE INDEX IF NOT EXISTS ix_unbind_status ON device_unbind_requests (status, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS voucher_attempt_logs (
+    id SERIAL PRIMARY KEY,
+    phone VARCHAR(32) NOT NULL,
+    voucher_code VARCHAR(64) NOT NULL,
+    attempt_time DOUBLE PRECISION NOT NULL,
+    success INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_voucher_attempts ON voucher_attempt_logs (phone, attempt_time DESC);
+
+CREATE TABLE IF NOT EXISTS voucher_concurrency_locks (
+    voucher_code VARCHAR(64) PRIMARY KEY,
+    locked_by VARCHAR(64) NOT NULL,
+    locked_at DOUBLE PRECISION NOT NULL,
+    expires_at DOUBLE PRECISION NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS notification_preferences (
     customer_phone VARCHAR(32) PRIMARY KEY,
-    low_quota_opt_in BOOLEAN NOT NULL DEFAULT TRUE,
-    expiry_opt_in BOOLEAN NOT NULL DEFAULT TRUE,
+    low_quota_opt_in INTEGER NOT NULL DEFAULT 1,
+    expiry_opt_in INTEGER NOT NULL DEFAULT 1,
     updated_at VARCHAR(64) NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS reminders_sent_ledger (
+    reminder_key VARCHAR(128) PRIMARY KEY,
     voucher_code VARCHAR(64) NOT NULL,
-    reminder_type VARCHAR(32) NOT NULL,
-    threshold_value VARCHAR(32) NOT NULL,
-    sent_at VARCHAR(64) NOT NULL,
-    recipient_phone VARCHAR(32) NOT NULL,
-    PRIMARY KEY (voucher_code, reminder_type, threshold_value)
+    customer_phone VARCHAR(32) NOT NULL,
+    reminder_type VARCHAR(64) NOT NULL,
+    sent_at VARCHAR(64) NOT NULL
 );
 """
 
@@ -94,12 +114,21 @@ CREATE TABLE IF NOT EXISTS reminders_sent_ledger (
 def verify_sqlite_source() -> dict:
     if not SQLITE_PATH.exists():
         return {"status": "EMPTY", "counts": {}}
-    
+
     conn = sqlite3.connect(SQLITE_PATH)
     conn.row_factory = sqlite3.Row
     cursor = conn.cursor()
     counts = {}
-    for table in ["customer_orders", "customer_vouchers", "device_unbind_requests", "notification_preferences", "reminders_sent_ledger"]:
+    tables = [
+        "customer_orders",
+        "customer_vouchers",
+        "device_unbind_requests",
+        "voucher_attempt_logs",
+        "voucher_concurrency_locks",
+        "notification_preferences",
+        "reminders_sent_ledger",
+    ]
+    for table in tables:
         try:
             cursor.execute(f"SELECT COUNT(*) FROM {table}")
             counts[table] = cursor.fetchone()[0]
@@ -130,7 +159,7 @@ def run_migration(pg_url: str | None = None, dry_run: bool = False) -> dict:
             "status": "POSTGRES_OFFLINE",
             "error": str(exc),
             "source_sqlite_counts": source["counts"],
-            "guidance": "PostgreSQL service is currently offline. SQLite continues serving active pilot safely."
+            "guidance": "PostgreSQL service is currently offline. SQLite customer_vault continues serving active pilot safely.",
         }
 
     if dry_run:
@@ -159,7 +188,7 @@ def run_migration(pg_url: str | None = None, dry_run: bool = False) -> dict:
                     VALUES (:order_id, :customer_phone, :package_code, :package_name, :quota_mb, :quota_bytes, :duration_minutes, :duration_seconds, :price_idr, :max_devices, :speed_mbps, :ruijie_profile_id, :payment_status, :order_status, :created_at)
                     ON CONFLICT (order_id) DO UPDATE SET order_status = EXCLUDED.order_status, payment_status = EXCLUDED.payment_status
                 """),
-                dict(r)
+                dict(r),
             )
         migrated_counts["customer_orders"] = len(rows)
 
@@ -172,7 +201,7 @@ def run_migration(pg_url: str | None = None, dry_run: bool = False) -> dict:
                     VALUES (:code, :order_id, :customer_phone, :package_code, :quota_mb, :quota_bytes, :duration_minutes, :duration_seconds, :max_devices, :expires_at_iso, :quota_remaining_mb, :bound_devices, :status, :created_at)
                     ON CONFLICT (code) DO NOTHING
                 """),
-                dict(r)
+                dict(r),
             )
         migrated_counts["customer_vouchers"] = len(rows)
 
@@ -181,11 +210,11 @@ def run_migration(pg_url: str | None = None, dry_run: bool = False) -> dict:
         for r in rows:
             pg_conn.execute(
                 text("""
-                    INSERT INTO device_unbind_requests (request_id, customer_phone, voucher_code, mac_address, action_token, status, reason, created_at)
-                    VALUES (:request_id, :customer_phone, :voucher_code, :mac_address, :action_token, :status, :reason, :created_at)
+                    INSERT INTO device_unbind_requests (request_id, customer_phone, voucher_code, mac_address, action_token, status, created_at, resolved_at, notes, operator_id, verified_at)
+                    VALUES (:request_id, :customer_phone, :voucher_code, :mac_address, :action_token, :status, :created_at, :resolved_at, :notes, :operator_id, :verified_at)
                     ON CONFLICT (request_id) DO NOTHING
                 """),
-                dict(r)
+                dict(r),
             )
         migrated_counts["device_unbind_requests"] = len(rows)
 
@@ -198,7 +227,7 @@ def run_migration(pg_url: str | None = None, dry_run: bool = False) -> dict:
                     VALUES (:customer_phone, :low_quota_opt_in, :expiry_opt_in, :updated_at)
                     ON CONFLICT (customer_phone) DO UPDATE SET low_quota_opt_in = EXCLUDED.low_quota_opt_in, expiry_opt_in = EXCLUDED.expiry_opt_in, updated_at = EXCLUDED.updated_at
                 """),
-                dict(r)
+                dict(r),
             )
         migrated_counts["notification_preferences"] = len(rows)
 
@@ -207,11 +236,11 @@ def run_migration(pg_url: str | None = None, dry_run: bool = False) -> dict:
         for r in rows:
             pg_conn.execute(
                 text("""
-                    INSERT INTO reminders_sent_ledger (voucher_code, reminder_type, threshold_value, sent_at, recipient_phone)
-                    VALUES (:voucher_code, :reminder_type, :threshold_value, :sent_at, :recipient_phone)
-                    ON CONFLICT (voucher_code, reminder_type, threshold_value) DO NOTHING
+                    INSERT INTO reminders_sent_ledger (reminder_key, voucher_code, customer_phone, reminder_type, sent_at)
+                    VALUES (:reminder_key, :voucher_code, :customer_phone, :reminder_type, :sent_at)
+                    ON CONFLICT (reminder_key) DO NOTHING
                 """),
-                dict(r)
+                dict(r),
             )
         migrated_counts["reminders_sent_ledger"] = len(rows)
 
@@ -228,4 +257,3 @@ if __name__ == "__main__":
 
     res = run_migration(pg_url=args.url, dry_run=args.dry_run)
     print(json.dumps(res, indent=2))
-

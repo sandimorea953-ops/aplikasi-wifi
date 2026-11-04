@@ -33,6 +33,7 @@ MODULES = [
     ("tests.test_data_contracts", "Database & Pydantic Data Contracts"),
     ("tests.test_foundation", "System Foundations & Config"),
     ("tests.test_meta_whatsapp_e2e", "Meta WhatsApp E2E Verification"),
+    ("tests.test_admin", "Admin Operations & Security Boundaries"),
 ]
 
 def run_suite():
@@ -58,19 +59,22 @@ def run_suite():
             grand_failures += len(res.failures)
             grand_errors += len(res.errors)
             status = "PASS" if res.wasSuccessful() else "FAIL"
-            table_rows.append((mod_name, description, count, passed, len(res.failures), len(res.errors), status))
+            
+            clean_name = mod_name.replace("tests.", "")
+            table_rows.append((clean_name, count, passed, len(res.failures), len(res.errors), status))
         except Exception as exc:
-            table_rows.append((mod_name, description, 0, 0, 0, 1, f"LOAD_ERROR: {exc}"))
+            clean_name = mod_name.replace("tests.", "")
+            table_rows.append((clean_name, 0, 0, 0, 1, f"ERROR: {exc}"))
             grand_errors += 1
             
     elapsed = time.time() - start_time
     
+    # Output formatting
     print("\n" + "=" * 90)
     print(f"{'TEST MODULE':<38} | {'TESTS':<6} | {'PASS':<6} | {'FAIL':<6} | {'ERR':<5} | {'STATUS'}")
     print("-" * 90)
-    for mod_name, desc, count, passed, fail, err, status in table_rows:
-        short_name = mod_name.replace("tests.", "")
-        print(f"{short_name:<38} | {count:<6} | {passed:<6} | {fail:<6} | {err:<5} | {status}")
+    for name, cnt, p, f, e, s in table_rows:
+        print(f"{name:<38} | {cnt:<6} | {p:<6} | {f:<6} | {e:<5} | {s}")
     print("=" * 90)
     print(f"GRAND TOTAL: {grand_total} TESTS RUN | {grand_passed} PASSED | {grand_failures} FAILED | {grand_errors} ERRORS | TIME: {elapsed:.2f}s")
     print("=" * 90 + "\n")
@@ -80,4 +84,3 @@ def run_suite():
 if __name__ == "__main__":
     success = run_suite()
     sys.exit(0 if success else 1)
-
