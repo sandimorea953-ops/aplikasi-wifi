@@ -35,6 +35,7 @@ import os
 from pathlib import Path
 
 import sqlite3
+import sys
 
 import time
 
@@ -108,7 +109,12 @@ class CustomerDataStore:
             self.db_path = Path(db_path)
         else:
             env_path = os.getenv("BICONNECT_VAULT_DB_PATH")
-            self.db_path = Path(env_path) if env_path else _DB_PATH
+            if env_path:
+                self.db_path = Path(env_path)
+            elif "unittest" in sys.modules or "pytest" in sys.modules or os.getenv("PYTEST_CURRENT_TEST"):
+                self.db_path = Path(__file__).resolve().parents[2] / "tests" / "test_isolated_vault.sqlite"
+            else:
+                self.db_path = _DB_PATH
 
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -1197,45 +1203,46 @@ class CustomerDataStore:
 
 
     def clear_all(self):
-
-        """For clean automated test isolation."""
+        """For clean automated test isolation with production safety guard."""
+        env = os.getenv("BICONNECT_ENVIRONMENT", "").lower() or os.getenv("ENVIRONMENT", "").lower()
+        if env in ("production", "prod", "pilot"):
+            raise RuntimeError(
+                f"CRITICAL SAFETY GUARD: clear_all() is strictly prohibited in {env} environment!"
+            )
+        if self.db_path.name == "customer_vault.sqlite" and not os.getenv("ALLOW_VAULT_RESET_FOR_TESTS"):
+            raise RuntimeError(
+                "CRITICAL SAFETY GUARD: clear_all() on primary customer_vault.sqlite is blocked to prevent data loss! "
+                "Use an isolated test database for test runs."
+            )
 
         with self._get_connection() as conn:
-
             conn.executescript("""
-
                 DELETE FROM customer_vouchers;
-
                 DELETE FROM customer_orders;
-
                 DELETE FROM device_unbind_requests;
-
                 DELETE FROM voucher_attempt_logs;
-
                 DELETE FROM voucher_concurrency_locks;
-
                 DELETE FROM notification_preferences;
-
                 DELETE FROM reminders_sent_ledger;
                 DELETE FROM customer_sessions;
-
             """)
-
-
-
 
 
 _DEFAULT_STORE: CustomerDataStore | None = None
 
 
-
-
-
 def get_customer_store(db_path: Path | str | None = None) -> CustomerDataStore:
     global _DEFAULT_STORE
     env_path = os.getenv("BICONNECT_VAULT_DB_PATH")
-    target = Path(db_path) if db_path else (Path(env_path) if env_path else _DB_PATH)
+    if db_path:
+        target = Path(db_path)
+    elif env_path:
+        target = Path(env_path)
+    elif "unittest" in sys.modules or "pytest" in sys.modules or os.getenv("PYTEST_CURRENT_TEST"):
+        target = Path(__file__).resolve().parents[2] / "tests" / "test_isolated_vault.sqlite"
+    else:
+        target = _DB_PATH
+
     if _DEFAULT_STORE is None or _DEFAULT_STORE.db_path != target:
         _DEFAULT_STORE = CustomerDataStore(target)
     return _DEFAULT_STORE
-
