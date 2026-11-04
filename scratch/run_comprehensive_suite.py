@@ -36,6 +36,7 @@ MODULES = [
     ("tests.test_admin", "Admin Operations & Security Boundaries"),
     ("tests.test_migration_schema_parity", "SQLite to PostgreSQL Schema Parity"),
     ("tests.test_master_e2e_acceptance", "Phase F: Deterministic Master E2E 21-Step Journey"),
+    ("tests.test_independent_price_integrity", "Critical Price Decoupling & Payment Safety"),
 ]
 
 def run_suite():

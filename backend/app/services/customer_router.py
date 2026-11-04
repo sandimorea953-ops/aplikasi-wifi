@@ -301,7 +301,8 @@ class CustomerSessionRouter:
 
         self.last_selected_pkg = pkg
         self.active_demo_voucher = None  # CRITICAL FIX: NEVER reuse old voucher!
-        order = OrderSnapshot.from_package(pkg=pkg, customer_phone=self.recipient)
+        sim_oid = f"ORD-SIM-{datetime.now(timezone.utc).strftime('%Y%m%d')}-{uuid.uuid4().hex[:6].upper()}"
+        order = OrderSnapshot.from_package(pkg=pkg, customer_phone=self.recipient, order_id=sim_oid)
         self.current_order = order
         self.store.save_order(order)
         return order
@@ -653,23 +654,40 @@ class CustomerSessionRouter:
         ]
         return buttons_message(body=body, buttons=buttons)
 
-    def get_history_interactive(self) -> dict:
-        last_order = self.store.get_last_successful_order(self.recipient)
-        if last_order:
-            dur = f"{last_order.duration_minutes // 1440} Hari" if last_order.duration_minutes >= 1440 else f"{last_order.duration_minutes // 60} Jam"
-            price_str = f"Rp{last_order.price_idr:,}".replace(",", ".")
-            quota_gb = last_order.quota_mb // 1024
-            items_text = (
-                f"1. *{last_order.order_id}*\n"
-                f"   Paket: {quota_gb} GB / {dur} · {price_str} · Status: LUNAS\n"
-                f"   Waktu: {last_order.created_at.strftime('%d-%m-%Y %H:%M WIB')}"
-            )
-        else:
-            items_text = (
-                "1. *ORD-SIM-01* · 5 GB / 1 Hari · Rp11.000 · Status: LUNAS\n"
-                "2. *ORD-SIM-02* · 2 GB / 8 Jam · Rp6.000 · Status: LUNAS"
-            )
+    def _format_history_items(self, interactive: bool = False) -> str:
+        orders = self.store.get_orders_for_customer(self.recipient, limit=5)
+        if self.current_order and self.current_order.order_status in (OrderStatus.FULFILLED, OrderStatus.PAID):
+            if not any(o.order_id == self.current_order.order_id for o in orders):
+                orders.insert(0, self.current_order)
+        if not orders:
+            return "Belum ada riwayat transaksi yang tercatat untuk nomor Anda."
 
+        lines = []
+        for idx, ord in enumerate(orders, 1):
+            dur = f"{ord.duration_minutes // 1440} Hari" if ord.duration_minutes >= 1440 else f"{ord.duration_minutes // 60} Jam"
+            price_str = f"Rp{ord.price_idr:,}".replace(",", ".")
+            quota_gb = ord.quota_mb // 1024
+            if ord.order_id.startswith("ORD-SIM-") or ord.payment_status == PaymentStatus.SIMULATED_PAID:
+                prov = "[SANDBOX]"
+            elif ord.order_id.startswith("ORD-DEMO-"):
+                prov = "[DEMO]"
+            else:
+                prov = "[REAL]"
+            status_str = "LUNAS" if ord.order_status in (OrderStatus.FULFILLED, OrderStatus.PAID) else ord.order_status.value
+            if interactive:
+                lines.append(
+                    f"{idx}. *{ord.order_id}* {prov}\n"
+                    f"   Paket: {quota_gb} GB / {dur} · {price_str} · Status: {status_str}\n"
+                    f"   Waktu: {ord.created_at.strftime('%d-%m-%Y %H:%M WIB')}"
+                )
+            else:
+                lines.append(
+                    f"{idx}. *{ord.order_id}* {prov} · {quota_gb} GB / {dur} · {price_str} ({status_str})"
+                )
+        return "\n".join(lines)
+
+    def get_history_interactive(self) -> dict:
+        items_text = self._format_history_items(interactive=True)
         body = (
             "📜 *RIWAYAT TRANSAKSI VOUCHER*\n\n"
             f"{items_text}\n\n"
@@ -877,6 +895,13 @@ class CustomerSessionRouter:
         if v.package_code != order.package_code or v.quota_bytes != order.quota_bytes:
             logger.critical(f"FATAL: Voucher mismatch in text generator: order={order.package_code}, voucher={v.package_code}")
             v = VoucherSnapshot.from_order(order)
+        # Mark order fulfilled and save voucher to vault if not previously saved
+        self.current_order = order.with_status(OrderStatus.FULFILLED, PaymentStatus.PAID)
+        self.store.save_order(self.current_order)
+        if not existing_v:
+            self.store.save_voucher(v, self.recipient, order.order_id)
+        self.active_demo_voucher = v
+
         quota_gb = v.quota_mb // 1024
         dur_str = f"{v.duration_minutes // 1440} Hari" if v.duration_minutes >= 1440 else f"{v.duration_minutes // 60} Jam"
         return (
@@ -995,20 +1020,7 @@ class CustomerSessionRouter:
         )
 
     def get_history_text(self) -> str:
-        last_order = self.store.get_last_successful_order(self.recipient)
-        if last_order:
-            dur = f"{last_order.duration_minutes // 1440} Hari" if last_order.duration_minutes >= 1440 else f"{last_order.duration_minutes // 60} Jam"
-            price_str = f"Rp{last_order.price_idr:,}".replace(",", ".")
-            quota_gb = last_order.quota_mb // 1024
-            items_text = (
-                f"1. *{last_order.order_id}* · {quota_gb} GB / {dur} · {price_str} (LUNAS)\n"
-                f"2. ORD-SIM-01 · 5 GB / 1 Hari · Rp11.000 (PAID)"
-            )
-        else:
-            items_text = (
-                "1. ORD-SIM-01 · 5 GB / 1 Hari · Rp11.000 (PAID)\n"
-                "2. ORD-SIM-02 · 2 GB / 8 Jam · Rp6.000 (PAID)"
-            )
+        items_text = self._format_history_items(interactive=False)
         return (
             "📜 *RIWAYAT TRANSAKSI VOUCHER*\n\n"
             f"{items_text}\n\n"

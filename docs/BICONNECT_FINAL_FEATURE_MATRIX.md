@@ -59,3 +59,4 @@
 | `/admin/unbind-tickets/{id}/reject` | POST | Basic Auth | Reject fraudulent unbind attempt | **VERIFIED** |
 | `/admin/customer-vault-summary` | GET | Basic Auth | Inspect SQLite vault & scheduler metrics | **VERIFIED** |
 | `/admin/ruijie-readiness` | GET | Basic Auth | Audit Ruijie API read-only capabilities | **VERIFIED** |
+

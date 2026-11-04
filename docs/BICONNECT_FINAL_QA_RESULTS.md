@@ -67,3 +67,4 @@ The comprehensive regression suite was executed via the master test runner [`scr
   - Result: 64/64 PASS.
   - Zero silent fallback to baseline package.
   - Zero quota or price distortion across transitions.
+

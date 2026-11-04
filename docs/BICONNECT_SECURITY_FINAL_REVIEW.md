@@ -31,3 +31,4 @@
 2. **Timing-Attack Resistance:** All cryptographic token and signature comparisons use `hmac.compare_digest`.
 3. **Database Injection Protection:** All database operations utilize parameterized queries (`?` in SQLite, `%s` / `:param` in PostgreSQL). No string interpolation in SQL queries.
 4. **CORS & Header Security:** Admin and bot endpoints enforce `no-store`, `no-cache`, and `X-Content-Type-Options: nosniff`.
+

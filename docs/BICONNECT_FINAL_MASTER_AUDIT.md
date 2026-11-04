@@ -73,3 +73,4 @@ flowchart TD
 * **Network Boundary:** `BICONNECT_RUIJIE_VOUCHER_UNBIND_ENABLED=false` is enforced as safe default. Write actions to Ruijie Cloud are blocked.
 * **Provider Boundary:** API.CO.ID Native messages and Meta Direct webhooks operate on isolated endpoints with separate credential stores.
 * **Privacy Boundary:** Customer phone numbers and voucher credentials are encrypted or masked (`VC-190GB-***`, `0851***4667`) across all log streams.
+

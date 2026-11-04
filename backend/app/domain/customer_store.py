@@ -454,6 +454,18 @@ class CustomerDataStore:
 
 
 
+
+    def get_orders_for_customer(self, customer_phone: str, limit: int = 5) -> list[OrderSnapshot]:
+        clean = "".join(filter(str.isdigit, customer_phone))
+        with self._get_connection() as conn:
+            rows = conn.execute(
+                """SELECT * FROM customer_orders
+                   WHERE customer_phone = ?
+                   ORDER BY created_at DESC LIMIT ?""",
+                (clean, limit),
+            ).fetchall()
+            return [self._row_to_order(row) for row in rows]
+
     def _row_to_order(self, row: sqlite3.Row) -> OrderSnapshot:
 
         return OrderSnapshot(

@@ -62,3 +62,4 @@ sequenceDiagram
 | Webhook Notification URL | `https://all-book-highlighted-sara.trycloudflare.com/doku/notify` | Configure authoritative production domain |
 | Currency Validation | Enforced (`IDR`) | Enforced (`IDR`) |
 | Real Financial Risk | **ZERO (Sandbox Simulator Only)** | Requires commercial merchant onboarding |
+

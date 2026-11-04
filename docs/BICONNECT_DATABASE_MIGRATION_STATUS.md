@@ -38,3 +38,4 @@
 * Customer notification preferences (`STOP NOTIF` opt-outs) are preserved without reset.
 * Historical orders, vouchers, and active unbind tickets are preserved during transfer.
 * The migration script supports `--dry-run` validation to verify source database integrity before executing network database writes.
+

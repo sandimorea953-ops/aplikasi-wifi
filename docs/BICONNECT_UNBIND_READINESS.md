@@ -58,3 +58,4 @@ stateDiagram-v2
   - **Local MAC records are NEVER removed, cleared, or mutated.**
   - Local database strictly mirrors Ruijie authoritative telemetry.
 * Local MAC bindings are only decoupled when the ticket achieves verified status (`MANUAL_REVIEWED` or `COMPLETED_VERIFIED`).
+
