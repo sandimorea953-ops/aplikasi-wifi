@@ -1,4 +1,5 @@
-"""Comprehensive Automated Test Runner with Exact Per-Suite Counting."""
+"""Comprehensive Automated Test Runner with Exact Per-Suite Counting & Isolation."""
+import os
 import sys
 import time
 import unittest
@@ -9,8 +10,13 @@ BACKEND = ROOT / "backend"
 sys.path.insert(0, str(BACKEND))
 sys.path.insert(0, str(BACKEND / "tests"))
 
+# Strict Isolation: ensure unit test runs NEVER touch or wipe production vault!
+ISOLATED_VAULT = BACKEND / "tests" / "test_isolated_vault.sqlite"
+os.environ["BICONNECT_VAULT_DB_PATH"] = str(ISOLATED_VAULT)
+
 MODULES = [
     # Priority P0 - P8 Dedicated Suites
+    ("tests.test_payment_authorization_boundary", "P0: Payment Authorization & Bypass Prevention"),
     ("tests.test_all_package_integrity", "Full 8-Package & 64-Transition Matrix Integrity"),
     ("tests.test_package_integrity", "P0: Package Integrity & Anti-Bug 190GB"),
     ("tests.test_payment_separation", "P1: Payment Flow & Order Separation"),
@@ -40,47 +46,64 @@ MODULES = [
 ]
 
 def run_suite():
+    if ISOLATED_VAULT.exists():
+        ISOLATED_VAULT.unlink(missing_ok=True)
+
     loader = unittest.defaultTestLoader
     runner = unittest.TextTestRunner(verbosity=0)
     
     table_rows = []
-    grand_total = 0
+    grand_discovered = 0
+    grand_executed = 0
     grand_passed = 0
     grand_failures = 0
     grand_errors = 0
+    grand_skipped = 0
     
     start_time = time.time()
     
     for mod_name, description in MODULES:
         try:
             suite = loader.loadTestsFromName(mod_name)
-            count = suite.countTestCases()
+            discovered = suite.countTestCases()
             res = runner.run(suite)
-            passed = count - len(res.failures) - len(res.errors)
-            grand_total += count
-            grand_passed += passed
-            grand_failures += len(res.failures)
-            grand_errors += len(res.errors)
-            status = "PASS" if res.wasSuccessful() else "FAIL"
             
+            skipped = len(res.skipped)
+            failures = len(res.failures)
+            errors = len(res.errors)
+            executed = res.testsRun - skipped
+            passed = res.testsRun - failures - errors - skipped
+            
+            grand_discovered += discovered
+            grand_executed += executed
+            grand_passed += passed
+            grand_failures += failures
+            grand_errors += errors
+            grand_skipped += skipped
+            
+            status = "PASS" if (failures == 0 and errors == 0) else "FAIL"
             clean_name = mod_name.replace("tests.", "")
-            table_rows.append((clean_name, count, passed, len(res.failures), len(res.errors), status))
+            table_rows.append((clean_name, discovered, executed, passed, failures, errors, skipped, status))
         except Exception as exc:
             clean_name = mod_name.replace("tests.", "")
-            table_rows.append((clean_name, 0, 0, 0, 1, f"ERROR: {exc}"))
+            table_rows.append((clean_name, 0, 0, 0, 0, 1, 0, f"ERROR: {exc}"))
             grand_errors += 1
             
     elapsed = time.time() - start_time
     
+    # Cleanup isolated test vault
+    if ISOLATED_VAULT.exists():
+        ISOLATED_VAULT.unlink(missing_ok=True)
+
     # Output formatting
-    print("\n" + "=" * 90)
-    print(f"{'TEST MODULE':<38} | {'TESTS':<6} | {'PASS':<6} | {'FAIL':<6} | {'ERR':<5} | {'STATUS'}")
-    print("-" * 90)
-    for name, cnt, p, f, e, s in table_rows:
-        print(f"{name:<38} | {cnt:<6} | {p:<6} | {f:<6} | {e:<5} | {s}")
-    print("=" * 90)
-    print(f"GRAND TOTAL: {grand_total} TESTS RUN | {grand_passed} PASSED | {grand_failures} FAILED | {grand_errors} ERRORS | TIME: {elapsed:.2f}s")
-    print("=" * 90 + "\n")
+    print("\n" + "=" * 105)
+    print(f"{'TEST MODULE':<38} | {'DISC':<5} | {'EXEC':<5} | {'PASS':<5} | {'FAIL':<5} | {'ERR':<4} | {'SKIP':<5} | {'STATUS'}")
+    print("-" * 105)
+    for name, disc, exc, p, f, e, sk, s in table_rows:
+        print(f"{name:<38} | {disc:<5} | {exc:<5} | {p:<5} | {f:<5} | {e:<4} | {sk:<5} | {s}")
+    print("=" * 105)
+    print(f"GRAND TOTALS: DISCOVERED: {grand_discovered} | EXECUTED: {grand_executed} | PASSED: {grand_passed} | FAILED: {grand_failures} | ERRORS: {grand_errors} | SKIPPED: {grand_skipped} | TIME: {elapsed:.2f}s")
+    print("=" * 105 + "\n")
     
     return grand_failures == 0 and grand_errors == 0
 

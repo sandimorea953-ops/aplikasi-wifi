@@ -103,9 +103,12 @@ class UnbindTicketStatus:
 
 class CustomerDataStore:
 
-    def __init__(self, db_path: Path = _DB_PATH):
-
-        self.db_path = db_path
+    def __init__(self, db_path: Path | str | None = None):
+        if db_path is not None:
+            self.db_path = Path(db_path)
+        else:
+            env_path = os.getenv("BICONNECT_VAULT_DB_PATH")
+            self.db_path = Path(env_path) if env_path else _DB_PATH
 
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -1228,13 +1231,11 @@ _DEFAULT_STORE: CustomerDataStore | None = None
 
 
 
-def get_customer_store() -> CustomerDataStore:
-
+def get_customer_store(db_path: Path | str | None = None) -> CustomerDataStore:
     global _DEFAULT_STORE
-
-    if _DEFAULT_STORE is None:
-
-        _DEFAULT_STORE = CustomerDataStore()
-
+    env_path = os.getenv("BICONNECT_VAULT_DB_PATH")
+    target = Path(db_path) if db_path else (Path(env_path) if env_path else _DB_PATH)
+    if _DEFAULT_STORE is None or _DEFAULT_STORE.db_path != target:
+        _DEFAULT_STORE = CustomerDataStore(target)
     return _DEFAULT_STORE
 

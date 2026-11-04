@@ -19,6 +19,7 @@ from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import logging
+import os
 from pathlib import Path
 import re
 import threading
@@ -228,12 +229,20 @@ class CustomerSessionRouter:
         max_outbound: int = 60,
         unlimited: bool = False,
         store: CustomerDataStore | None = None,
+        allow_simulated_payment: bool | None = None,
     ):
         self.packages = PACKAGES
         self.recipient = re.sub(r"\D", "", recipient)
         self.max_outbound = max_outbound
         self.unlimited = unlimited
         self.store = store or get_customer_store()
+
+        # Strict Security Boundary (P0): In production, simulated payment bypass is FORCIBLY disabled.
+        env = os.getenv("BICONNECT_ENVIRONMENT", "").lower() or os.getenv("ENVIRONMENT", "").lower()
+        if allow_simulated_payment is not None:
+            self.allow_simulated_payment = False if env == "production" else bool(allow_simulated_payment)
+        else:
+            self.allow_simulated_payment = False if env == "production" else True
         self.outbound_sent = 0
         self.state = "MENU"
         self.last_selected_pkg: InternetPackage | None = None  # Explicit selection only; NO silent fallback!
@@ -425,11 +434,18 @@ class CustomerSessionRouter:
             f"• Status: *MENUNGGU PEMBAYARAN*\n\n"
             "Silakan lakukan simulasi scan QRIS pada DOKU Sandbox atau tekan tombol di bawah:"
         )
-        buttons = [
-            ("btn_simulate_pay", "Simulasi Lunas"),
-            ("btn_check_payment", "Cek Status Bayar"),
-            ("btn_cancel", "Batalkan"),
-        ]
+        if self.allow_simulated_payment:
+            buttons = [
+                ("btn_simulate_pay", "Simulasi Lunas"),
+                ("btn_check_payment", "Cek Status Bayar"),
+                ("btn_cancel", "Batalkan"),
+            ]
+        else:
+            buttons = [
+                ("btn_check_payment", "Cek Status Bayar"),
+                ("btn_cancel", "Batalkan"),
+                ("btn_main_menu", "Menu Utama"),
+            ]
         return buttons_message(body=body, buttons=buttons)
 
     def get_payment_confirmed_interactive(self) -> dict:
@@ -450,6 +466,25 @@ class CustomerSessionRouter:
             voucher = existing_voucher
         else:
             voucher = VoucherSnapshot.from_order(order)
+
+        # STRICT PAYMENT AUTHORIZATION GATE (P0)
+        db_order = self.store.get_order(order.order_id)
+        is_officially_paid = db_order is not None and db_order.payment_status in (
+            PaymentStatus.PAID, PaymentStatus.SIMULATED_PAID
+        )
+        if not is_officially_paid and not self.allow_simulated_payment:
+            logger.warning(
+                f"UNAUTHORIZED_PAYMENT_BYPASS_ATTEMPT: Blocked unverified fulfillment for order {order.order_id} (phone: {self.recipient})"
+            )
+            return buttons_message(
+                body=(
+                    "⏳ *PEMBAYARAN BELUM TERVERIFIKASI*\n\n"
+                    f"Pesanan *`{order.order_id}`* belum terkonfirmasi lunas oleh sistem perbankan / DOKU.\n"
+                    "Silakan selesaikan pembayaran scan QRIS terlebih dahulu.\n"
+                    "Sistem akan secara otomatis menerbitkan voucher setelah notifikasi resmi diterima."
+                ),
+                buttons=[("btn_check_payment", "Cek Status"), ("btn_support", "Bantuan Admin"), ("btn_main_menu", "Menu Utama")],
+            )
 
         # STRICT CROSS-VALIDATION (P0.3)
         try:
@@ -874,13 +909,25 @@ class CustomerSessionRouter:
                 "Anda belum memiliki tagihan pembayaran aktif. Balas *'1'* untuk memilih paket."
             )
         price_str = f"Rp{order.price_idr:,}".replace(",", ".")
-        return (
-            f"💳 *MENUNGGU PEMBAYARAN QRIS SANDBOX*\n\n"
-            f"• Order ID: *`{order.order_id}`*\n"
-            f"• Total: *{price_str}*\n"
-            "Silakan selesaikan pembayaran QRIS Anda.\n"
-            "Balas *'Simulasi'* untuk mensimulasikan pembayaran lunas."
-        )
+        quota_gb = order.quota_mb // 1024
+        if self.allow_simulated_payment:
+            return (
+                f"💳 *MENUNGGU PEMBAYARAN QRIS SANDBOX*\n\n"
+                f"• Order ID: *`{order.order_id}`*\n"
+                f"• Paket: *{quota_gb} GB* ({order.package_name})\n"
+                f"• Total: *{price_str}*\n"
+                "Silakan selesaikan pembayaran QRIS Anda.\n"
+                "Balas *'Simulasi'* untuk mensimulasikan pembayaran lunas."
+            )
+        else:
+            return (
+                f"💳 *MENUNGGU PEMBAYARAN QRIS*\n\n"
+                f"• Order ID: *`{order.order_id}`*\n"
+                f"• Paket: *{quota_gb} GB* ({order.package_name})\n"
+                f"• Total: *{price_str}*\n"
+                "Silakan selesaikan pembayaran QRIS Anda.\n"
+                "Balas *'Cek'* untuk memeriksa status pembayaran."
+            )
 
     def get_payment_confirmed_text(self) -> str:
         order = self.current_order or (self.stage_package(self.last_selected_pkg) if self.last_selected_pkg else None)
@@ -889,6 +936,22 @@ class CustomerSessionRouter:
                 "⚠️ *TIDAK ADA PESANAN UNTUK DIKONFIRMASI*\n\n"
                 "Silakan pilih paket internet terlebih dahulu dari katalog."
             )
+        # STRICT PAYMENT AUTHORIZATION GATE (P0)
+        db_order = self.store.get_order(order.order_id)
+        is_officially_paid = db_order is not None and db_order.payment_status in (
+            PaymentStatus.PAID, PaymentStatus.SIMULATED_PAID
+        )
+        if not is_officially_paid and not self.allow_simulated_payment:
+            logger.warning(
+                f"UNAUTHORIZED_PAYMENT_BYPASS_ATTEMPT_TEXT: Blocked unverified text fulfillment for order {order.order_id} (phone: {self.recipient})"
+            )
+            return (
+                "⏳ *PEMBAYARAN BELUM TERVERIFIKASI*\n\n"
+                f"Pesanan *`{order.order_id}`* belum terkonfirmasi lunas oleh sistem perbankan / DOKU.\n"
+                "Silakan selesaikan scan QRIS terlebih dahulu.\n\n"
+                "Balas *'Cek'* untuk memeriksa status pembayaran resmi."
+            )
+
         existing_v = self.store.get_voucher_by_order_id(order.order_id)
         v = self.active_demo_voucher or existing_v or VoucherSnapshot.from_order(order)
         # Strict validation
@@ -1327,7 +1390,7 @@ class CustomerSessionRouter:
         # STATE: PURCHASE (Order Confirmation)
         # ---------------------------------------------------------------------
         elif self.state == "PURCHASE":
-            # If customer picks another package directly (e.g. clicks old pkg list or sends package keyword):
+            # If customer picks another package directly:
             pkg = self._match_pkg(text, sel)
             if pkg:
                 self.stage_package(pkg)
@@ -1336,7 +1399,7 @@ class CustomerSessionRouter:
                 return (self.get_detail_text(pkg), "DETAIL_REPLY", self.state)
 
             # If requesting QRIS payment -> moves to WAITING_PAYMENT
-            if text in ("qris", "qris sandbox") or sel == "btn_qris_pay":
+            if text in ("qris", "qris sandbox") or sel in ("btn_qris_pay", "btn_confirm_buy"):
                 self.state = "WAITING_PAYMENT"
                 if self.current_order:
                     self.current_order = self.current_order.with_status(OrderStatus.WAITING_PAYMENT, PaymentStatus.WAITING_CONFIRMATION)
@@ -1344,11 +1407,20 @@ class CustomerSessionRouter:
                 self.last_interactive = self.get_waiting_payment_interactive()
                 return (self.get_waiting_payment_text(), "WAITING_PAYMENT_REPLY", self.state)
 
-            # Direct confirm (btn_confirm_pay) or simulated pay fulfills voucher
-            if sel == "btn_confirm_pay" or text in ("1", "bayar", "simulasi", "lunas", "konfirmasi", "confirm", "ya", "ok") or sel in ("btn_simulate_pay", "confirm"):
+            # In development/test mode only: explicit simulated pay
+            if (sel in ("btn_confirm_pay", "btn_simulate_pay") or text in ("simulasi", "bayar", "lunas")) and self.allow_simulated_payment:
                 self.state = "PAYMENT_CONFIRMED"
                 self.last_interactive = self.get_payment_confirmed_interactive()
                 return (self.get_payment_confirmed_text(), "PAYMENT_CONFIRMED_REPLY", self.state)
+
+            # In production or without allow_simulated_payment, "bayar"/"lunas" requires WAITING_PAYMENT & real authorization
+            if text in ("bayar", "lunas", "konfirmasi", "confirm", "1", "ya", "ok") or sel in ("btn_confirm_pay", "confirm"):
+                self.state = "WAITING_PAYMENT"
+                if self.current_order:
+                    self.current_order = self.current_order.with_status(OrderStatus.WAITING_PAYMENT, PaymentStatus.WAITING_CONFIRMATION)
+                    self.store.save_order(self.current_order)
+                self.last_interactive = self.get_waiting_payment_interactive()
+                return (self.get_waiting_payment_text(), "WAITING_PAYMENT_REPLY", self.state)
 
             # Contextual protection against accidental reset
             q_gb = self.current_order.quota_mb // 1024 if self.current_order else (self.last_selected_pkg.quota_mb // 1024 if self.last_selected_pkg else 0)
@@ -1356,7 +1428,7 @@ class CustomerSessionRouter:
             self.last_interactive = self.get_buy_simulation_interactive()
             return (
                 f"🛒 *Pesanan Anda: {q_gb} GB (Rp{price:,})*\n\n"
-                "• Balas *'Bayar'* untuk menyelesaikan simulasi pembayaran.\n"
+                "• Balas *'Bayar'* untuk melanjutkan ke pembayaran.\n"
                 "• Balas *'Batal'* untuk membatalkan pesanan.",
                 "PURCHASE_HINT_REPLY",
                 self.state,
@@ -1374,16 +1446,26 @@ class CustomerSessionRouter:
                 self.last_interactive = self.get_detail_interactive(pkg)
                 return (self.get_detail_text(pkg), "DETAIL_REPLY", self.state)
 
-            if text in ("simulasi", "bayar", "lunas") or sel in ("btn_simulate_pay", "btn_confirm_pay"):
+            # Check if order was authorized in vault by external payment callback (e.g. DOKU callback)
+            db_order = self.store.get_order(self.current_order.order_id) if self.current_order else None
+            if db_order and db_order.payment_status in (PaymentStatus.PAID, PaymentStatus.SIMULATED_PAID):
+                self.state = "PAYMENT_CONFIRMED"
+                self.current_order = db_order
+                self.last_interactive = self.get_payment_confirmed_interactive()
+                return (self.get_payment_confirmed_text(), "PAYMENT_CONFIRMED_REPLY", self.state)
+
+            # In test/sandbox mode: allow explicit simulation button
+            if (sel in ("btn_simulate_pay", "btn_confirm_pay") or text == "simulasi" or (text in ("bayar", "lunas") and self.allow_simulated_payment)) and self.allow_simulated_payment:
                 self.state = "PAYMENT_CONFIRMED"
                 self.last_interactive = self.get_payment_confirmed_interactive()
                 return (self.get_payment_confirmed_text(), "PAYMENT_CONFIRMED_REPLY", self.state)
 
-            if text in ("cek", "cek status") or sel == "btn_check_payment":
+            if text in ("cek", "cek status") or sel in ("btn_check_payment", "btn_simulate_pay", "btn_confirm_pay") or text in ("bayar", "lunas"):
                 self.last_interactive = self.get_waiting_payment_interactive()
                 return (
                     "⏳ *Status: MENUNGGU PEMBAYARAN*\n\n"
-                    "Pembayaran belum terdeteksi. Silakan selesaikan scan QRIS atau tekan 'Simulasi Lunas (UAT)'.",
+                    "Pembayaran belum terdeteksi oleh sistem pembayaran. Silakan selesaikan scan QRIS.\n"
+                    "Sistem akan secara otomatis menerbitkan voucher setelah konfirmasi resmi diterima.",
                     "WAITING_PAYMENT_REPLY",
                     self.state,
                 )
