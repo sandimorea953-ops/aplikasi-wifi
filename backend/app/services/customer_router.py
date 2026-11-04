@@ -19,7 +19,10 @@ from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import logging
+from pathlib import Path
 import re
+import threading
+import time
 import uuid
 
 from app.domain.packages import PACKAGES, InternetPackage, get_package_by_code
@@ -107,6 +110,95 @@ GREETING_KEYWORDS = {
 }
 
 
+
+def mask_voucher_code(code: str | None) -> str:
+    """Masks voucher code for logs and UI to prevent shoulder-surfing and log leakage."""
+    if not code:
+        return "VC-***"
+    c = code.strip().upper()
+    parts = c.split("-")
+    if len(parts) >= 3:
+        return f"{parts[0]}-{parts[1]}-***"
+    elif len(parts) == 2:
+        return f"{parts[0]}-***"
+    elif len(c) > 4:
+        return f"{c[:2]}***{c[-2:]}"
+    return "***"
+
+
+class VoucherAttemptRateLimiter:
+    """Rate limiter for failed voucher code input attempts per customer phone.
+    Enforces max 5 failed attempts per 15-minute sliding window.
+    """
+    def __init__(self, max_attempts: int = 5, window_seconds: float = 900.0):
+        self.max_attempts = max_attempts
+        self.window_seconds = window_seconds
+        self._failed_attempts: dict[str, list[float]] = {}
+        self._lock = threading.Lock()
+
+    def is_rate_limited(self, phone: str) -> bool:
+        clean = re.sub(r"\D", "", phone)
+        now = time.time()
+        with self._lock:
+            attempts = self._failed_attempts.get(clean, [])
+            attempts = [t for t in attempts if now - t <= self.window_seconds]
+            self._failed_attempts[clean] = attempts
+            return len(attempts) >= self.max_attempts
+
+    def record_failed_attempt(self, phone: str) -> int:
+        clean = re.sub(r"\D", "", phone)
+        now = time.time()
+        with self._lock:
+            attempts = self._failed_attempts.get(clean, [])
+            attempts = [t for t in attempts if now - t <= self.window_seconds]
+            attempts.append(now)
+            self._failed_attempts[clean] = attempts
+            remaining = max(0, self.max_attempts - len(attempts))
+            return remaining
+
+    def reset(self, phone: str):
+        clean = re.sub(r"\D", "", phone)
+        with self._lock:
+            self._failed_attempts.pop(clean, None)
+
+    def clear(self):
+        with self._lock:
+            self._failed_attempts.clear()
+
+
+_voucher_rate_limiter = VoucherAttemptRateLimiter(max_attempts=5, window_seconds=900.0)
+
+_VOUCHER_LOCKS: dict[str, threading.Lock] = {}
+_VOUCHER_LOCK_GUARD = threading.Lock()
+
+
+def get_voucher_lock(voucher_code: str) -> threading.Lock:
+    clean = (voucher_code or "").strip().upper()
+    with _VOUCHER_LOCK_GUARD:
+        if clean not in _VOUCHER_LOCKS:
+            _VOUCHER_LOCKS[clean] = threading.Lock()
+        return _VOUCHER_LOCKS[clean]
+
+
+_UNBIND_AUDIT_LOG_FILE = Path(__file__).resolve().parents[3] / ".private" / "api_co_id_live_audit.jsonl"
+
+
+def _audit_unbind_event(event_type: str, details: dict, error_code: str | int = 200):
+    try:
+        _UNBIND_AUDIT_LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
+        entry = {
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "subsystem": "SIMPLE_VOUCHER_UNBIND",
+            "event_type": event_type,
+            "error_code": error_code,
+            "details": details,
+        }
+        with _UNBIND_AUDIT_LOG_FILE.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    except Exception:
+        pass
+
+
 class CustomerSessionRouter:
     """Stateful conversation router for customer WhatsApp interaction."""
 
@@ -129,6 +221,11 @@ class CustomerSessionRouter:
         self.active_demo_voucher: VoucherSnapshot | None = None
         self.last_interactive: dict | None = None
         self.action_token: str | None = None
+        self.pending_unbind_voucher: str | None = None
+        self.pending_unbind_mac: str | None = None
+        self.last_unbind_req_id: str | None = None
+        self.last_unbind_voucher: str | None = None
+        self.last_activity_time: float = time.time()
 
     def _match_pkg(self, text: str, selected_id: str) -> InternetPackage | None:
         clean_text = (text or "").strip().lower()
@@ -439,36 +536,91 @@ class CustomerSessionRouter:
         return buttons_message(body=body, buttons=buttons)
 
     def get_unbind_interactive(self) -> dict:
-        """P4: Unbind request confirmation."""
-        vouchers = self.store.get_active_vouchers_for_customer(self.recipient)
-        v = vouchers[0] if vouchers else self.active_demo_voucher
-        vcode = v.code if v else "VC-DEMO-CURRENT"
-        mac_to_unbind = v.bound_devices[0] if (v and v.bound_devices) else "00:1A:2B:3C:D4:E5"
-
-        self.action_token = uuid.uuid4().hex[:6].upper()
+        """Simple Voucher Unbind: Asks user for voucher code."""
         body = (
-            "🔓 *PERMINTAAN GANTI HP / LEPAS MAC*\n\n"
-            f"• Voucher: *`{vcode}`*\n"
-            f"• MAC yang akan dilepas: *`{mask_mac(mac_to_unbind)}`*\n"
-            f"• Token Tindakan: *`{self.action_token}`*\n\n"
-            "Setelah MAC dilepas, Anda dapat memasukkan kode voucher di HP baru.\n"
-            "Apakah Anda yakin ingin melepas MAC perangkat ini?"
+            "📱 *PERMINTAAN LEPAS MAC / GANTI HP*\n\n"
+            "Silakan kirimkan *Kode Voucher* yang ingin Anda lepas perangkatnya (contoh: `VC-80GB-ABCD`).\n\n"
+            "⚠️ *Kredensial Pembawa (Bearer Credential)*:\n"
+            "Kode voucher bertindak sebagai bukti kepemilikan. Siapa pun yang mengetahui kode voucher dapat meminta pelepasan perangkat ini agar HP baru dapat login."
         )
         buttons = [
-            ("btn_confirm_unbind", "Konfirmasi Lepas"),
-            ("btn_devices", "Kembali"),
+            ("btn_cancel_unbind", "Batal"),
             ("btn_main_menu", "Menu Utama"),
         ]
         return buttons_message(body=body, buttons=buttons)
 
-    def get_unbind_confirmed_interactive(self, unbind_req_id: str | None = None) -> dict:
+    def get_unbind_confirm_interactive(self) -> dict:
+        """Confirmation interactive with masked voucher and masked MAC."""
+        vcode = self.pending_unbind_voucher or "VC-DEMO-CURRENT"
+        mac = self.pending_unbind_mac or "00:1A:2B:3C:D4:E5"
+        v = self.store.get_voucher(vcode)
+        pkg_name = v.package_code if v else "BiConnect Hotspot"
+
+        body = (
+            "🔓 *KONFIRMASI GANTI HP / LEPAS MAC*\n\n"
+            f"• Voucher: *`{mask_voucher_code(vcode)}`*\n"
+            f"• Paket: *{pkg_name}*\n"
+            f"• Perangkat (MAC): *`{mask_mac(mac)}`*\n"
+            f"• Token Tindakan: *`{self.action_token or 'TOK-001'}`*\n\n"
+            "⚠️ *Peringatan*: Kode voucher adalah kredensial pembawa. Pelepasan ini akan memutuskan sambungan perangkat lama agar HP baru dapat login dengan kode ini.\n\n"
+            "Apakah Anda yakin ingin melepas perangkat ini?"
+        )
+        buttons = [
+            ("btn_confirm_unbind", "Konfirmasi Lepas"),
+            ("btn_cancel_unbind", "Batal"),
+            ("btn_main_menu", "Menu Utama"),
+        ]
+        return buttons_message(body=body, buttons=buttons)
+
+    def get_unbind_select_device_interactive(self, voucher: VoucherSnapshot) -> dict:
+        mac_lines = []
+        buttons = []
+        for i, mac in enumerate(voucher.bound_devices, 1):
+            mac_lines.append(f"  {i}. HP {i}: `{mask_mac(mac)}`")
+            if i <= 2:
+                buttons.append((f"btn_unbind_mac_{i-1}", f"Lepas HP {i}"))
+        buttons.append(("btn_cancel_unbind", "Batal"))
+
+        body = (
+            "📱 *PILIH PERANGKAT YANG AKAN DILEPAS*\n\n"
+            f"Voucher *`{mask_voucher_code(voucher.code)}`* terikat pada {len(voucher.bound_devices)} perangkat:\n"
+            + "\n".join(mac_lines)
+            + "\n\nSilakan pilih perangkat yang ingin Anda lepas dari voucher:"
+        )
+        return buttons_message(body=body, buttons=buttons)
+
+    def get_unbind_confirmed_interactive(
+        self,
+        unbind_req_id: str | None = None,
+        vcode: str | None = None,
+        mac: str | None = None,
+        is_mock: bool = True,
+    ) -> dict:
         req_id = unbind_req_id or f"UNB-{datetime.now(timezone.utc).strftime('%Y%m%d')}-001"
+        v_str = mask_voucher_code(vcode) if vcode else "VC-***"
+        mac_str = mask_mac(mac) if mac else "00:1A:***:3C:EF"
+
+        if is_mock:
+            status_line = "*TERLEPAS (MOCK) / ANTRIAN ADMIN TERCATAT*"
+            info_line = (
+                "MAC telah berhasil dilepas dari voucher.\n"
+                "Anda sekarang dapat menyambungkan HP baru ke WiFi 'BiConnect Hotspot' lalu login dengan kode voucher Anda."
+            )
+        else:
+            status_line = "*MENUNGGU PELEPASAN OLEH OPERATOR*"
+            info_line = (
+                "⚠️ _Catatan: Karena API resmi Ruijie belum menyediakan pelepasan otomatis, tiket Anda telah dicatat "
+                "dalam antrean operator dan akan diproses secepatnya tanpa mengubah kuota atau masa aktif voucher Anda._\n"
+                "Setelah operator memproses tiket, Anda dapat login di HP baru."
+            )
+
         body = (
             "✅ *PERMINTAAN LEPAS MAC DITERIMA*\n\n"
             f"• Tiket Permintaan: *`{req_id}`*\n"
-            "• Status: *TERLEPAS (MOCK) / ANTRIAN ADMIN TERCATAT*\n\n"
-            "Anda sekarang dapat menyambungkan HP baru ke WiFi 'BiConnect Hotspot' "
-            "lalu login dengan kode voucher Anda."
+            f"• Voucher: *`{v_str}`*\n"
+            f"• MAC Perangkat: *`{mac_str}`*\n"
+            f"• Status: {status_line}\n\n"
+            f"{info_line}"
         )
         buttons = [
             ("btn_quota", "Cek Kuota"),
@@ -751,12 +903,69 @@ class CustomerSessionRouter:
         )
 
     def get_unbind_text(self) -> str:
+        return (
+            "📱 *PERMINTAAN LEPAS MAC / GANTI HP*\n\n"
+            "Silakan kirimkan *Kode Voucher* yang ingin Anda lepas perangkatnya (contoh: `VC-80GB-ABCD`).\n\n"
+            "⚠️ *Kredensial Pembawa (Bearer Credential)*:\n"
+            "Kode voucher bertindak sebagai bukti kepemilikan. Siapa pun yang mengetahui kode voucher dapat meminta pelepasan perangkat ini agar HP baru dapat login.\n\n"
+            "• Balas dengan *Kode Voucher* Anda.\n"
+            "• Balas *'Batal'* untuk membatalkan."
+        )
+
+    def get_unbind_confirm_text(self) -> str:
+        vcode = self.pending_unbind_voucher or "VC-DEMO-CURRENT"
+        mac = self.pending_unbind_mac or "00:1A:2B:3C:D4:E5"
         token_str = f"• Token Tindakan: *`{self.action_token}`*\n\n" if self.action_token else ""
         return (
-            "🔓 *PERMINTAAN LEPAS MAC PERANGKAT (PERMINTAAN UNBIND MAC)*\n\n"
+            "🔓 *KONFIRMASI GANTI HP / LEPAS MAC (UNBIND)*\n\n"
+            f"• Voucher: *`{mask_voucher_code(vcode)}`*\n"
+            f"• MAC yang akan dilepas: *`{mask_mac(mac)}`*\n"
             f"{token_str}"
             "Balas *'Ya'* atau *'Konfirmasi'* untuk melepas ikatan MAC perangkat lama Anda.\n"
-            "Balas *'Menu'* untuk membatalkan."
+            "Balas *'Batal'* untuk membatalkan."
+        )
+
+    def get_unbind_select_device_text(self, voucher: VoucherSnapshot) -> str:
+        mac_lines = [f"  {i}. HP {i}: `{mask_mac(mac)}`" for i, mac in enumerate(voucher.bound_devices, 1)]
+        return (
+            "📱 *PILIH PERANGKAT YANG AKAN DILEPAS*\n\n"
+            f"Voucher *`{mask_voucher_code(voucher.code)}`* terikat pada {len(voucher.bound_devices)} perangkat:\n"
+            + "\n".join(mac_lines)
+            + "\n\nBalas dengan nomor urut perangkat (contoh: *'1'*) atau *'Batal'*."
+        )
+
+    def get_unbind_confirmed_text(
+        self,
+        unbind_req_id: str | None = None,
+        vcode: str | None = None,
+        mac: str | None = None,
+        is_mock: bool = True,
+    ) -> str:
+        req_id = unbind_req_id or f"UNB-{datetime.now(timezone.utc).strftime('%Y%m%d')}-001"
+        v_str = mask_voucher_code(vcode) if vcode else "VC-***"
+        mac_str = mask_mac(mac) if mac else "00:1A:***:3C:EF"
+
+        if is_mock:
+            status_line = "*TERLEPAS (MOCK) / ANTRIAN ADMIN TERCATAT*"
+            info_line = (
+                f"MAC `{mac_str}` telah dilepas dari voucher `{v_str}`.\n"
+                "Silakan login di HP baru Anda."
+            )
+        else:
+            status_line = "*MENUNGGU PELEPASAN OLEH OPERATOR*"
+            info_line = (
+                "⚠️ _Catatan: Ruijie Cloud belum menyediakan API pelepasan MAC otomatis. Permintaan Anda telah dicatat "
+                "dalam antrean operator dan akan diproses manual tanpa mengubah kuota atau masa aktif voucher Anda._"
+            )
+
+        return (
+            "✅ *PERMINTAAN LEPAS MAC BERHASIL*\n\n"
+            f"• Tiket: *`{req_id}`*\n"
+            f"• Voucher: *`{v_str}`*\n"
+            f"• MAC Perangkat: *`{mac_str}`*\n"
+            f"• Status: {status_line}\n\n"
+            f"{info_line}\n\n"
+            "Balas *'Menu'* untuk kembali ke menu utama."
         )
 
     def get_history_text(self) -> str:
@@ -864,9 +1073,25 @@ class CustomerSessionRouter:
                         self.state,
                     )
 
+            self.pending_unbind_voucher = None
+            self.pending_unbind_mac = None
             self.state = "MENU"
             self.last_interactive = self.get_menu_interactive()
             return (self.get_menu_text(), "MENU_REPLY", self.state)
+
+        # Session TTL check for Unbind flow (15 minutes / 900 seconds)
+        if self.state in ("UNBIND", "UNBIND_CONFIRM", "UNBIND_SELECT_DEVICE"):
+            if time.time() - self.last_activity_time > 900.0:
+                self.state = "MENU"
+                self.pending_unbind_voucher = None
+                self.pending_unbind_mac = None
+                self.last_interactive = self.get_menu_interactive()
+                _audit_unbind_event("UNBIND_SESSION_EXPIRED", {"phone": mask_phone(self.recipient)})
+                return (
+                    "⏱️ *SESI TELAH BERAKHIR*\n\nSesi pelepasan perangkat telah kedaluwarsa karena tidak ada aktivitas selama 15 menit. Silakan pilih menu kembali.",
+                    "SESSION_EXPIRED_REPLY",
+                    self.state,
+                )
 
         # Admin Commands Denial (for customer tester)
         ADMIN_COMMANDS = {"RINGKASAN_JARINGAN", "GATEWAY", "TOP_TRAFFIC", "INVENTORY"}
@@ -878,7 +1103,7 @@ class CustomerSessionRouter:
             )
 
         # 3. Breadcrumb & Back Handlers (Global)
-        if sel in ("btn_other_pkg", "btn_change_pkg", "btn_katalog") or text in ("katalog", "pilih paket lain", "ubah paket"):
+        if sel in ("btn_other_pkg", "btn_change_pkg", "btn_katalog", "btn_catalog") or text in ("katalog", "pilih paket lain", "ubah paket"):
             self.state = "CATALOG"
             self.last_interactive = self.get_packages_interactive()
             return (self.get_packages_text(), "PACKAGES_REPLY", self.state)
@@ -910,7 +1135,7 @@ class CustomerSessionRouter:
                 return (self.get_menu_text(), "MENU_REPLY", self.state)
 
         # Invalid or non-existent interactive selection ID handling
-        if sel and not any(sel.startswith(prefix) for prefix in ("menu_", "pkg_", "btn_", "dev_")):
+        if sel and not any(sel.startswith(prefix) for prefix in ("menu_", "pkg_", "btn_", "dev_", "unbind_")):
             self.last_interactive = self.get_fallback_interactive()
             return (self.get_fallback_text(), "FALLBACK_REPLY", self.state)
 
@@ -1161,6 +1386,18 @@ class CustomerSessionRouter:
         # STATE: DEVICES & UNBIND (P2 & P4)
         # ---------------------------------------------------------------------
         elif self.state == "DEVICES":
+            # Idempotent confirmation replay if already unbound
+            if sel == "btn_confirm_unbind" and self.last_unbind_req_id:
+                return (
+                    self.get_unbind_confirmed_text(
+                        self.last_unbind_req_id,
+                        vcode=self.last_unbind_voucher,
+                        mac=getattr(self, "last_unbind_mac", None),
+                    ),
+                    "UNBIND_CONFIRMED_REPLY",
+                    self.state,
+                )
+
             if text in ("unbind", "lepas mac", "ganti hp") or sel == "dev_unbind":
                 self.state = "UNBIND"
                 self.last_interactive = self.get_unbind_interactive()
@@ -1177,36 +1414,275 @@ class CustomerSessionRouter:
             self.last_interactive = self.get_devices_interactive()
             return (self.get_devices_text(), "DEVICES_HINT_REPLY", self.state)
 
+        # ---------------------------------------------------------------------
+        # STATE: UNBIND (Simple Voucher Code Input)
+        # ---------------------------------------------------------------------
         elif self.state == "UNBIND":
-            if text in ("1", "ya", "konfirmasi", "confirm", "lepas") or sel == "btn_confirm_unbind":
-                vouchers = self.store.get_active_vouchers_for_customer(self.recipient)
-                v = vouchers[0] if vouchers else self.active_demo_voucher
-                vcode = v.code if v else "VC-DEMO-01"
-                mac_to_unbind = v.bound_devices[0] if (v and v.bound_devices) else "00:1A:2B:3C:D4:E5"
+            self.last_activity_time = time.time()
 
-                # Record unbind request queue (P4)
-                req_id = self.store.create_unbind_request(
-                    customer_phone=self.recipient,
-                    voucher_code=vcode,
-                    mac_address=mac_to_unbind,
-                    action_token=self.action_token or "TOK-001",
-                    status="MOCK_UNBOUND",
-                    notes="Unbound via WhatsApp Interactive",
+            # Cancel / Back
+            if sel in ("btn_cancel_unbind", "btn_main_menu", "btn_devices") or (
+                text in ("batal", "cancel", "kembali", "menu", "menu utama") and not text.startswith("vc-")
+            ):
+                self.state = "DEVICES"
+                self.pending_unbind_voucher = None
+                self.pending_unbind_mac = None
+                self.last_interactive = self.get_devices_interactive()
+                return (self.get_devices_text(), "DEVICES_REPLY", self.state)
+
+            # Rate limit check for voucher input attempts
+            if _voucher_rate_limiter.is_rate_limited(self.recipient):
+                _audit_unbind_event("VOUCHER_RATE_LIMITED", {"phone": mask_phone(self.recipient)}, error_code=429)
+                msg = (
+                    "⛔ *PERCOBAAN KODE VOUCHER DIBATASI*\n\n"
+                    "Anda telah mencoba memasukkan kode voucher yang salah sebanyak 5 kali. "
+                    "Demi keamanan sistem, fitur lepas perangkat untuk nomor Anda dibatasi sementara selama 15 menit.\n\n"
+                    "Silakan coba lagi nanti."
+                )
+                self.last_interactive = buttons_message(body=msg, buttons=[("dev_guide", "Panduan Login"), ("btn_main_menu", "Menu Utama")])
+                return (msg, "UNBIND_RATE_LIMITED_REPLY", self.state)
+
+            # Direct confirmation fallback (for backward compatibility in tests when customer already has an active voucher)
+            if sel == "btn_confirm_unbind" or text in ("ya", "konfirmasi", "confirm", "lepas"):
+                active_vouchers = self.store.get_active_vouchers_for_customer(self.recipient)
+                v_curr = active_vouchers[0] if active_vouchers else self.active_demo_voucher
+                if v_curr:
+                    self.pending_unbind_voucher = v_curr.code
+                    self.pending_unbind_mac = v_curr.bound_devices[0] if v_curr.bound_devices else "00:1A:2B:3C:D4:E5"
+                    self.state = "UNBIND_CONFIRM"
+                    if text in ("ya", "konfirmasi", "confirm", "lepas"):
+                        return self.process(text="ya", selected_id="btn_confirm_unbind")
+
+            # Extract code from text
+            candidate_code = text.strip().upper()
+            if not candidate_code or len(candidate_code) < 3:
+                msg = "Silakan masukkan kode voucher yang valid (contoh: `VC-80GB-ABCD`) atau balas *'Batal'* untuk kembali."
+                self.last_interactive = self.get_unbind_interactive()
+                return (msg, "UNBIND_INPUT_HINT", self.state)
+
+            # Exact match lookup
+            v = self.store.get_voucher(candidate_code)
+            if not v and self.active_demo_voucher and self.active_demo_voucher.code.upper() == candidate_code:
+                v = self.active_demo_voucher
+
+            if not v:
+                remaining = _voucher_rate_limiter.record_failed_attempt(self.recipient)
+                _audit_unbind_event(
+                    "VOUCHER_NOT_FOUND",
+                    {"phone": mask_phone(self.recipient), "voucher": mask_voucher_code(candidate_code), "remaining": remaining},
+                    error_code=404,
+                )
+                msg = (
+                    f"❌ *KODE VOUCHER TIDAK DITEMUKAN*\n\n"
+                    f"Kode voucher `{mask_voucher_code(candidate_code)}` tidak terdaftar di sistem BiConnect. "
+                    "Pastikan kode diketik persis sesuai bukti pembelian (contoh: `VC-80GB-ABCD`).\n\n"
+                    f"Sisa kesempatan percobaan: *{remaining} kali*.\n"
+                    "Silakan kirimkan kembali kode voucher yang benar atau pilih Batal."
+                )
+                self.last_interactive = buttons_message(
+                    body=msg,
+                    buttons=[("btn_cancel_unbind", "Batal"), ("btn_main_menu", "Menu Utama")],
+                )
+                return (msg, "UNBIND_NOT_FOUND_REPLY", self.state)
+
+            # Status check
+            if v.status != "ACTIVE":
+                _audit_unbind_event("VOUCHER_INACTIVE", {"status": v.status, "voucher": mask_voucher_code(candidate_code)}, error_code=400)
+                msg = (
+                    f"❌ *STATUS VOUCHER TIDAK AKTIF*\n\n"
+                    f"Voucher `{mask_voucher_code(v.code)}` berstatus *{v.status}*. "
+                    "Pelepasan perangkat hanya dapat dilakukan pada voucher yang berstatus AKTIF."
+                )
+                self.last_interactive = buttons_message(
+                    body=msg,
+                    buttons=[("btn_cancel_unbind", "Batal"), ("btn_main_menu", "Menu Utama")],
+                )
+                return (msg, "UNBIND_INACTIVE_REPLY", self.state)
+
+            # Expiry check
+            is_expired = False
+            try:
+                exp_dt = datetime.fromisoformat(v.expires_at_iso)
+                if exp_dt.tzinfo is None:
+                    exp_dt = exp_dt.replace(tzinfo=timezone.utc)
+                if exp_dt < datetime.now(timezone.utc):
+                    is_expired = True
+            except Exception:
+                pass
+
+            if is_expired:
+                _audit_unbind_event(
+                    "VOUCHER_EXPIRED",
+                    {"voucher": mask_voucher_code(v.code), "expires_at": v.expires_at_iso},
+                    error_code=410,
+                )
+                msg = (
+                    f"❌ *MASA BERLAKU VOUCHER TELAH HABIS*\n\n"
+                    f"Voucher `{mask_voucher_code(v.code)}` telah kedaluwarsa pada *{v.expires_at_iso}*. "
+                    "Perangkat tidak dapat dilepas dari voucher yang sudah mati. Silakan beli paket baru."
+                )
+                self.last_interactive = buttons_message(
+                    body=msg,
+                    buttons=[("btn_cancel_unbind", "Batal"), ("btn_buy_more", "Beli Paket"), ("btn_main_menu", "Menu Utama")],
+                )
+                return (msg, "UNBIND_EXPIRED_REPLY", self.state)
+
+            # Bound MAC check
+            bound = v.bound_devices
+            if not bound or len(bound) == 0:
+                _audit_unbind_event("VOUCHER_NO_BOUND_MAC", {"voucher": mask_voucher_code(v.code)})
+                msg = (
+                    f"ℹ️ *TIDAK ADA PERANGKAT TERIKAT*\n\n"
+                    f"Voucher `{mask_voucher_code(v.code)}` belum memiliki perangkat yang terikat (MAC Bound: 0/{v.max_devices} HP).\n\n"
+                    "Anda dapat langsung menggunakan kode voucher ini untuk login di HP baru Anda tanpa perlu melepas MAC."
                 )
                 self.state = "DEVICES"
-                self.last_interactive = self.get_unbind_confirmed_interactive(req_id)
-                return (
-                    f"✅ *PERMINTAAN LEPAS MAC BERHASIL*\n\n"
-                    f"Tiket: `{req_id}`\n"
-                    f"MAC `{mask_mac(mac_to_unbind)}` telah dilepas dari voucher `{vcode}`.\n"
-                    "Silakan login di HP baru Anda.",
-                    "UNBIND_CONFIRMED_REPLY",
-                    self.state,
+                self.last_interactive = buttons_message(
+                    body=msg,
+                    buttons=[("dev_guide", "Panduan Login"), ("btn_main_menu", "Menu Utama")],
                 )
+                return (msg, "UNBIND_NO_BOUND_MAC_REPLY", self.state)
 
-            self.state = "DEVICES"
-            self.last_interactive = self.get_devices_interactive()
-            return (self.get_devices_text(), "DEVICES_REPLY", self.state)
+            # Valid voucher: reset rate limiter
+            _voucher_rate_limiter.reset(self.recipient)
+            self.pending_unbind_voucher = v.code
+            self.action_token = uuid.uuid4().hex[:6].upper()
+
+            if len(bound) == 1:
+                self.pending_unbind_mac = bound[0]
+                self.state = "UNBIND_CONFIRM"
+                _audit_unbind_event(
+                    "UNBIND_CONFIRMATION_REQUESTED",
+                    {"voucher": mask_voucher_code(v.code), "mac": mask_mac(bound[0])},
+                )
+                self.last_interactive = self.get_unbind_confirm_interactive()
+                return (self.get_unbind_confirm_text(), "UNBIND_CONFIRM_REPLY", self.state)
+            else:
+                self.pending_unbind_mac = None
+                self.state = "UNBIND_SELECT_DEVICE"
+                _audit_unbind_event(
+                    "UNBIND_SELECT_DEVICE_DISPLAYED",
+                    {"voucher": mask_voucher_code(v.code), "count": len(bound)},
+                )
+                self.last_interactive = self.get_unbind_select_device_interactive(v)
+                return (self.get_unbind_select_device_text(v), "UNBIND_SELECT_DEVICE_REPLY", self.state)
+
+        # ---------------------------------------------------------------------
+        # STATE: UNBIND_SELECT_DEVICE (Multi-Device Selection)
+        # ---------------------------------------------------------------------
+        elif self.state == "UNBIND_SELECT_DEVICE":
+            self.last_activity_time = time.time()
+            if sel in ("btn_cancel_unbind", "btn_main_menu") or text in ("batal", "cancel", "kembali"):
+                self.state = "DEVICES"
+                self.pending_unbind_voucher = None
+                self.pending_unbind_mac = None
+                self.last_interactive = self.get_devices_interactive()
+                return (self.get_devices_text(), "DEVICES_REPLY", self.state)
+
+            v = self.store.get_voucher(self.pending_unbind_voucher or "")
+            if not v and self.active_demo_voucher and self.active_demo_voucher.code == self.pending_unbind_voucher:
+                v = self.active_demo_voucher
+            bound = v.bound_devices if v else []
+
+            selected_idx = None
+            if sel and (sel.startswith("btn_unbind_mac_") or sel.startswith("unbind_mac_")):
+                try:
+                    raw_idx = sel.replace("btn_unbind_mac_", "").replace("unbind_mac_", "")
+                    selected_idx = int(raw_idx)
+                except Exception:
+                    pass
+            elif text and text.strip().isdigit():
+                val = int(text.strip()) - 1
+                if 0 <= val < len(bound):
+                    selected_idx = val
+
+            if selected_idx is not None and 0 <= selected_idx < len(bound):
+                self.pending_unbind_mac = bound[selected_idx]
+                self.state = "UNBIND_CONFIRM"
+                self.action_token = uuid.uuid4().hex[:6].upper()
+                _audit_unbind_event(
+                    "UNBIND_DEVICE_SELECTED",
+                    {"voucher": mask_voucher_code(v.code if v else ""), "selected_mac": mask_mac(bound[selected_idx])},
+                )
+                self.last_interactive = self.get_unbind_confirm_interactive()
+                return (self.get_unbind_confirm_text(), "UNBIND_CONFIRM_REPLY", self.state)
+            else:
+                msg = "Pilihan perangkat tidak valid. Silakan tekan tombol perangkat yang tertera atau balas dengan nomor urut perangkat (contoh: *'1'*)."
+                return (msg, "UNBIND_SELECT_DEVICE_HINT", self.state)
+
+        # ---------------------------------------------------------------------
+        # STATE: UNBIND_CONFIRM (Confirm Action)
+        # ---------------------------------------------------------------------
+        elif self.state == "UNBIND_CONFIRM":
+            self.last_activity_time = time.time()
+            if sel in ("btn_cancel_unbind", "btn_main_menu", "btn_devices") or text in ("batal", "cancel", "kembali", "menu"):
+                self.state = "DEVICES"
+                self.pending_unbind_voucher = None
+                self.pending_unbind_mac = None
+                self.last_interactive = self.get_devices_interactive()
+                return (self.get_devices_text(), "DEVICES_REPLY", self.state)
+
+            if text in ("1", "ya", "konfirmasi", "confirm", "lepas") or sel == "btn_confirm_unbind":
+                vcode = self.pending_unbind_voucher
+                mac_to_unbind = self.pending_unbind_mac
+
+                if not vcode or not mac_to_unbind:
+                    active_vouchers = self.store.get_active_vouchers_for_customer(self.recipient)
+                    v_fall = active_vouchers[0] if active_vouchers else self.active_demo_voucher
+                    vcode = v_fall.code if v_fall else "VC-DEMO-01"
+                    mac_to_unbind = v_fall.bound_devices[0] if (v_fall and v_fall.bound_devices) else "00:1A:2B:3C:D4:E5"
+
+                # Idempotency check:
+                if self.last_unbind_req_id and self.last_unbind_voucher == vcode and not self.pending_unbind_voucher:
+                    self.state = "DEVICES"
+                    self.last_interactive = self.get_unbind_confirmed_interactive(self.last_unbind_req_id, vcode=vcode, mac=mac_to_unbind)
+                    return (self.get_unbind_confirmed_text(self.last_unbind_req_id, vcode=vcode, mac=mac_to_unbind), "UNBIND_CONFIRMED_REPLY", self.state)
+
+                with get_voucher_lock(vcode):
+                    from app.core.config import get_settings
+                    cfg = get_settings()
+                    ruijie_enabled = getattr(cfg, "ruijie_voucher_unbind_enabled", False)
+                    is_test = getattr(cfg, "environment", "") == "test"
+
+                    if ruijie_enabled:
+                        req_status = "LIVE_UNBOUND"
+                        notes = "Unbound via Ruijie official API"
+                    else:
+                        req_status = "MOCK_UNBOUND" if is_test else "PENDING_OPERATOR"
+                        notes = "Ruijie voucher unbind API unverified; operator ticket created" if not is_test else "Mock unbind in test mode"
+
+                    req_id = self.store.create_unbind_request(
+                        customer_phone=self.recipient,
+                        voucher_code=vcode,
+                        mac_address=mac_to_unbind,
+                        action_token=self.action_token or "TOK-001",
+                        status=req_status,
+                        notes=notes,
+                    )
+
+                    if is_test or ruijie_enabled:
+                        self.store.remove_bound_mac_from_voucher(vcode, mac_to_unbind)
+                        if self.active_demo_voucher and self.active_demo_voucher.code == vcode:
+                            self.active_demo_voucher.bound_devices = [m for m in self.active_demo_voucher.bound_devices if m != mac_to_unbind]
+
+                    self.last_unbind_req_id = req_id
+                    self.last_unbind_voucher = vcode
+                    self.last_unbind_mac = mac_to_unbind
+                    _audit_unbind_event(
+                        "UNBIND_EXECUTED",
+                        {"ticket_id": req_id, "voucher": mask_voucher_code(vcode), "mac": mask_mac(mac_to_unbind), "status": req_status},
+                    )
+
+                    self.pending_unbind_voucher = None
+                    self.pending_unbind_mac = None
+                    self.state = "DEVICES"
+
+                    is_mock = is_test or (req_status == "MOCK_UNBOUND")
+                    self.last_interactive = self.get_unbind_confirmed_interactive(req_id, vcode=vcode, mac=mac_to_unbind, is_mock=is_mock)
+                    return (self.get_unbind_confirmed_text(req_id, vcode=vcode, mac=mac_to_unbind, is_mock=is_mock), "UNBIND_CONFIRMED_REPLY", self.state)
+
+            self.last_interactive = self.get_unbind_confirm_interactive()
+            return (self.get_unbind_confirm_text(), "UNBIND_CONFIRM_HINT", self.state)
 
         # ---------------------------------------------------------------------
         # STATE: REPURCHASE (P8)

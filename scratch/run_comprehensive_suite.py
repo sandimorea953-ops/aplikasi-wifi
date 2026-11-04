@@ -15,6 +15,7 @@ MODULES = [
     ("tests.test_package_integrity", "P0: Package Integrity & Anti-Bug 190GB"),
     ("tests.test_payment_separation", "P1: Payment Flow & Order Separation"),
     ("tests.test_kelola_perangkat", "P2: Unified Kelola Perangkat & Unbind Queue"),
+    ("tests.test_simple_voucher_unbind", "Simple Voucher Code Unbind Workflow"),
     ("tests.test_universal_whatsapp", "P3: Universal Text & Order Context Guard"),
     ("tests.test_reminders_and_templates", "P5-P7: Reminder Evaluation & Templates"),
     ("tests.test_reminder_worker_e2e", "P5-P7: Background Polling Worker E2E"),

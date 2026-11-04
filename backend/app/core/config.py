@@ -39,6 +39,7 @@ class Settings(BaseSettings):
     ruijie_open_api_region: str = "Asia/Jakarta"
     ruijie_open_api_timeout_seconds: float = Field(default=5, gt=0, le=15)
     ruijie_open_api_token_ttl_seconds: int = Field(default=3600, ge=60, le=2592000)
+    ruijie_voucher_unbind_enabled: bool = False
     session_recovery_mock_enabled: bool = False
     bridge_enabled: bool = False
     bridge_internal_key: SecretStr | None = None

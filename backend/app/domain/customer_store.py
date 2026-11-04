@@ -211,10 +211,26 @@ class CustomerDataStore:
 
     def get_voucher(self, code: str) -> VoucherSnapshot | None:
         with self._get_connection() as conn:
-            row = conn.execute("SELECT * FROM customer_vouchers WHERE code = ?", (code,)).fetchone()
+            row = conn.execute("SELECT * FROM customer_vouchers WHERE code = ?", (code.strip().upper(),)).fetchone()
             if not row:
                 return None
             return self._row_to_voucher(row)
+
+    def remove_bound_mac_from_voucher(self, voucher_code: str, mac_address: str) -> bool:
+        clean_code = voucher_code.strip().upper()
+        with self._get_connection() as conn:
+            row = conn.execute("SELECT bound_devices FROM customer_vouchers WHERE code = ?", (clean_code,)).fetchone()
+            if not row:
+                return False
+            bound = json.loads(row["bound_devices"]) if row["bound_devices"] else []
+            if mac_address in bound:
+                new_bound = [m for m in bound if m != mac_address]
+                conn.execute(
+                    "UPDATE customer_vouchers SET bound_devices = ? WHERE code = ?",
+                    (json.dumps(new_bound), clean_code),
+                )
+                return True
+            return False
 
     def get_voucher_by_order_id(self, order_id: str) -> VoucherSnapshot | None:
         with self._get_connection() as conn:
