@@ -198,3 +198,145 @@ class VoucherReminderManager:
 
         return results
 
+    def poll_active_vouchers_and_remind(
+        self,
+        usage_provider: Any = None,
+        outbound_sender: Any = None,
+        current_time: datetime | None = None,
+    ) -> dict[str, Any]:
+        """P5-P7: Polling worker function that iterates over all active vouchers,
+        evaluates usage & expiry, checks deduplication and consent, and records reminders."""
+        active_records = self.store.get_all_active_vouchers()
+        summary = {
+            "timestamp": (current_time or datetime.now(timezone.utc)).isoformat(),
+            "total_scanned": len(active_records),
+            "low_quota_triggered": 0,
+            "low_quota_sent": 0,
+            "expiry_triggered": 0,
+            "expiry_sent": 0,
+            "deduplicated_count": 0,
+            "opted_out_count": 0,
+            "details": [],
+        }
+
+        for customer_phone, voucher in active_records:
+            # 1. Determine actual used quota
+            if callable(usage_provider):
+                used_mb = usage_provider(voucher)
+            elif voucher.quota_remaining_mb is not None:
+                used_mb = max(0, voucher.quota_mb - voucher.quota_remaining_mb)
+            else:
+                used_mb = 0
+
+            # 2. Process reminders
+            res = self.process_voucher_reminders(
+                customer_phone=customer_phone,
+                voucher=voucher,
+                actual_used_quota_mb=used_mb,
+                current_time=current_time,
+            )
+
+            # 3. Track metrics
+            if res["low_quota"]["reason"] == "CUSTOMER_OPTED_OUT":
+                summary["opted_out_count"] += 2
+            else:
+                if res["low_quota"]["triggered"]:
+                    summary["low_quota_triggered"] += 1
+                    if res["low_quota"]["sent"]:
+                        summary["low_quota_sent"] += 1
+                        if callable(outbound_sender):
+                            try:
+                                outbound_sender(customer_phone, res["low_quota"]["payload"])
+                            except Exception as e:
+                                logger.error(f"Failed to dispatch low quota reminder to {customer_phone}: {e}")
+                    elif res["low_quota"]["reason"] == "ALREADY_SENT_DEDUPLICATED":
+                        summary["deduplicated_count"] += 1
+
+                if res["expiry_h1"]["triggered"]:
+                    summary["expiry_triggered"] += 1
+                    if res["expiry_h1"]["sent"]:
+                        summary["expiry_sent"] += 1
+                        if callable(outbound_sender):
+                            try:
+                                outbound_sender(customer_phone, res["expiry_h1"]["payload"])
+                            except Exception as e:
+                                logger.error(f"Failed to dispatch expiry reminder to {customer_phone}: {e}")
+                    elif res["expiry_h1"]["reason"] == "ALREADY_SENT_DEDUPLICATED":
+                        summary["deduplicated_count"] += 1
+
+            summary["details"].append({
+                "voucher_code": voucher.code,
+                "phone": customer_phone,
+                "results": res,
+            })
+
+        return summary
+
+
+class ReminderSchedulerWorker:
+    """Asynchronous background scheduler worker for BiConnect voucher reminders."""
+    _instance: "ReminderSchedulerWorker | None" = None
+
+    def __init__(self, manager: VoucherReminderManager | None = None, interval_seconds: int = 60):
+        self.manager = manager or VoucherReminderManager()
+        self.interval_seconds = interval_seconds
+        self._task: Any = None
+        self._running = False
+        self.total_cycles = 0
+        self.last_run_timestamp: str | None = None
+        self.last_cycle_summary: dict[str, Any] | None = None
+
+    @classmethod
+    def get_instance(cls) -> "ReminderSchedulerWorker":
+        if cls._instance is None:
+            cls._instance = ReminderSchedulerWorker()
+        return cls._instance
+
+    async def _run_loop(self):
+        import asyncio
+        logger.info(f"ReminderSchedulerWorker started (interval={self.interval_seconds}s)")
+        self._running = True
+        try:
+            while self._running:
+                try:
+                    summary = self.manager.poll_active_vouchers_and_remind()
+                    self.total_cycles += 1
+                    self.last_run_timestamp = datetime.now(timezone.utc).isoformat()
+                    self.last_cycle_summary = summary
+                    logger.debug(f"ReminderScheduler cycle #{self.total_cycles}: scanned {summary['total_scanned']} vouchers")
+                except Exception as exc:
+                    logger.error(f"Error in ReminderSchedulerWorker cycle: {exc}", exc_info=True)
+                await asyncio.sleep(self.interval_seconds)
+        except asyncio.CancelledError:
+            logger.info("ReminderSchedulerWorker task cancelled")
+        finally:
+            self._running = False
+
+    def start(self, interval_seconds: int | None = None) -> bool:
+        import asyncio
+        if interval_seconds:
+            self.interval_seconds = interval_seconds
+        if self._task is not None and not self._task.done():
+            return False
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            loop = asyncio.get_event_loop()
+        self._task = loop.create_task(self._run_loop())
+        return True
+
+    def stop(self):
+        self._running = False
+        if self._task and not self._task.done():
+            self._task.cancel()
+
+    def get_status(self) -> dict[str, Any]:
+        return {
+            "is_running": self._running,
+            "interval_seconds": self.interval_seconds,
+            "total_cycles": self.total_cycles,
+            "last_run_timestamp": self.last_run_timestamp,
+            "last_cycle_summary": self.last_cycle_summary,
+        }
+
+

@@ -225,6 +225,13 @@ class CustomerDataStore:
             ).fetchall()
             return [self._row_to_voucher(r) for r in rows]
 
+    def get_all_active_vouchers(self) -> list[tuple[str, VoucherSnapshot]]:
+        with self._get_connection() as conn:
+            rows = conn.execute(
+                "SELECT * FROM customer_vouchers WHERE status = 'ACTIVE' ORDER BY created_at DESC"
+            ).fetchall()
+            return [(r["customer_phone"], self._row_to_voucher(r)) for r in rows]
+
     def _row_to_voucher(self, row: sqlite3.Row) -> VoucherSnapshot:
         bound = json.loads(row["bound_devices"]) if row["bound_devices"] else []
         return VoucherSnapshot(

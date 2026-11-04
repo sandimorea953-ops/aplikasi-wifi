@@ -22,7 +22,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(application):
+        if config.environment != "test":
+            try:
+                from app.services.reminder_service import ReminderSchedulerWorker
+                worker = ReminderSchedulerWorker.get_instance()
+                worker.start(interval_seconds=60)
+                application.state.reminder_worker = worker
+            except Exception:
+                pass
         yield
+        if config.environment != "test":
+            worker = getattr(application.state, "reminder_worker", None)
+            if worker:
+                worker.stop()
         engine = getattr(application.state, "db_engine", None)
         if engine is not None:
             engine.dispose()
