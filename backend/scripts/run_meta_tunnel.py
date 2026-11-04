@@ -255,7 +255,7 @@ def run_session(keep_alive: bool = True, port: int = 8792, max_seconds: int = 36
 
         # Wait for local server to respond
         local_ready = False
-        for _ in range(25):
+        for _ in range(60):
             time.sleep(0.4)
             if uvicorn_proc.poll() is not None:
                 uvicorn_log_file.flush()
