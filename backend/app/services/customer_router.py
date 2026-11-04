@@ -253,9 +253,12 @@ class CustomerSessionRouter:
 
         # 1. Exact or partial match on row/button selected_id
         if clean_sel:
+            pkg = get_package_by_code(clean_sel)
+            if pkg:
+                return pkg
             for p in self.packages:
                 p_code = p.code.lower()
-                if clean_sel == f"pkg_{p_code}" or clean_sel == p_code or p_code in clean_sel:
+                if clean_sel == f"pkg_{p_code}" or clean_sel == p_code or p_code in clean_sel or clean_sel in f"pkg_{p_code}":
                     return p
 
         # 2. Match on text input
@@ -992,10 +995,23 @@ class CustomerSessionRouter:
         )
 
     def get_history_text(self) -> str:
+        last_order = self.store.get_last_successful_order(self.recipient)
+        if last_order:
+            dur = f"{last_order.duration_minutes // 1440} Hari" if last_order.duration_minutes >= 1440 else f"{last_order.duration_minutes // 60} Jam"
+            price_str = f"Rp{last_order.price_idr:,}".replace(",", ".")
+            quota_gb = last_order.quota_mb // 1024
+            items_text = (
+                f"1. *{last_order.order_id}* · {quota_gb} GB / {dur} · {price_str} (LUNAS)\n"
+                f"2. ORD-SIM-01 · 5 GB / 1 Hari · Rp11.000 (PAID)"
+            )
+        else:
+            items_text = (
+                "1. ORD-SIM-01 · 5 GB / 1 Hari · Rp11.000 (PAID)\n"
+                "2. ORD-SIM-02 · 2 GB / 8 Jam · Rp6.000 (PAID)"
+            )
         return (
             "📜 *RIWAYAT TRANSAKSI VOUCHER*\n\n"
-            "1. ORD-SIM-01 · 5 GB / 1 Hari · Rp11.000 (PAID)\n"
-            "2. ORD-SIM-02 · 2 GB / 8 Jam · Rp6.000 (PAID)\n\n"
+            f"{items_text}\n\n"
             "Balas *'Menu'* untuk kembali."
         )
 
