@@ -289,6 +289,8 @@ def get_pilot_budget_status(settings: Settings | None = None) -> dict:
 @router.get("/bot/webhooks/api-co-id/native")
 def api_co_id_webhook_health(settings: Settings = Depends(get_config)):
     """Health check endpoint for API.CO.ID webhook integration."""
+    from app.services.reminder_service import ReminderSchedulerWorker
+    worker = ReminderSchedulerWorker.get_instance()
     return {
         "status": "ready",
         "service": "BiConnect API.CO.ID Native Webhook",
@@ -298,6 +300,7 @@ def api_co_id_webhook_health(settings: Settings = Depends(get_config)):
         "mode": settings.api_co_id_mode,
         "outbound_limit_mode": getattr(settings, "api_co_id_outbound_limit_mode", "LIMITED_PILOT"),
         "pilot_budget": get_pilot_budget_status(settings),
+        "reminder_scheduler": worker.get_status(),
     }
 
 
