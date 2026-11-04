@@ -108,6 +108,19 @@ CREATE TABLE IF NOT EXISTS reminders_sent_ledger (
     reminder_type VARCHAR(64) NOT NULL,
     sent_at VARCHAR(64) NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS customer_sessions (
+    customer_phone VARCHAR(32) PRIMARY KEY,
+    state VARCHAR(64) NOT NULL,
+    current_package_code VARCHAR(64),
+    staged_package_code VARCHAR(64),
+    selected_voucher_code VARCHAR(64),
+    target_mac VARCHAR(32),
+    candidate_macs TEXT,
+    last_activity_time DOUBLE PRECISION NOT NULL,
+    created_at VARCHAR(64) NOT NULL,
+    updated_at VARCHAR(64) NOT NULL
+);
 """
 
 
@@ -127,6 +140,7 @@ def verify_sqlite_source() -> dict:
         "voucher_concurrency_locks",
         "notification_preferences",
         "reminders_sent_ledger",
+        "customer_sessions",
     ]
     for table in tables:
         try:
@@ -243,6 +257,22 @@ def run_migration(pg_url: str | None = None, dry_run: bool = False) -> dict:
                 dict(r),
             )
         migrated_counts["reminders_sent_ledger"] = len(rows)
+
+        # 6. Customer Sessions
+        try:
+            rows = sqlite_conn.execute("SELECT * FROM customer_sessions").fetchall()
+            for r in rows:
+                pg_conn.execute(
+                    text("""
+                        INSERT INTO customer_sessions (customer_phone, state, current_package_code, staged_package_code, selected_voucher_code, target_mac, candidate_macs, last_activity_time, created_at, updated_at)
+                        VALUES (:customer_phone, :state, :current_package_code, :staged_package_code, :selected_voucher_code, :target_mac, :candidate_macs, :last_activity_time, :created_at, :updated_at)
+                        ON CONFLICT (customer_phone) DO UPDATE SET state = EXCLUDED.state, current_package_code = EXCLUDED.current_package_code, staged_package_code = EXCLUDED.staged_package_code, selected_voucher_code = EXCLUDED.selected_voucher_code, target_mac = EXCLUDED.target_mac, candidate_macs = EXCLUDED.candidate_macs, last_activity_time = EXCLUDED.last_activity_time, updated_at = EXCLUDED.updated_at
+                    """),
+                    dict(r),
+                )
+            migrated_counts["customer_sessions"] = len(rows)
+        except sqlite3.OperationalError:
+            migrated_counts["customer_sessions"] = 0
 
     sqlite_conn.close()
     logger.info(f"Migration completed successfully. Counts: {migrated_counts}")

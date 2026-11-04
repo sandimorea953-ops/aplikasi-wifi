@@ -34,6 +34,7 @@ MODULES = [
     ("tests.test_foundation", "System Foundations & Config"),
     ("tests.test_meta_whatsapp_e2e", "Meta WhatsApp E2E Verification"),
     ("tests.test_admin", "Admin Operations & Security Boundaries"),
+    ("tests.test_migration_schema_parity", "SQLite to PostgreSQL Schema Parity"),
 ]
 
 def run_suite():

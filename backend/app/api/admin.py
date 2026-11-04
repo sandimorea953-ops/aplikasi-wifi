@@ -193,6 +193,7 @@ def verify_and_complete_unbind(
     request_id: str,
     ruijie_telemetry_macs: list[str] = Query(default_factory=list),
     operator_id: str = Query('ADMIN-CONSOLE'),
+    verification_mode: Literal['AUTO', 'API_VERIFIED', 'MANUAL_REVIEWED'] = Query('AUTO'),
     notes: str = '',
 ):
     from app.domain.customer_store import get_customer_store
@@ -202,6 +203,7 @@ def verify_and_complete_unbind(
             request_id=request_id,
             operator_id=operator_id,
             ruijie_telemetry_macs=ruijie_telemetry_macs,
+            verification_mode=verification_mode,
             notes=notes,
         )
         return {"verified": ok, "message": msg, "ticket": updated}
@@ -233,7 +235,8 @@ def customer_vault_summary():
         unbind_total = conn.execute("SELECT COUNT(*) FROM device_unbind_requests").fetchone()[0]
         unbind_pending = conn.execute("SELECT COUNT(*) FROM device_unbind_requests WHERE status IN ('UNBIND_REQUESTED', 'PENDING_OPERATOR')").fetchone()[0]
         unbind_processing = conn.execute("SELECT COUNT(*) FROM device_unbind_requests WHERE status = 'UNBIND_PROCESSING'").fetchone()[0]
-        unbind_verified = conn.execute("SELECT COUNT(*) FROM device_unbind_requests WHERE status = 'COMPLETED_VERIFIED'").fetchone()[0]
+        unbind_verified = conn.execute("SELECT COUNT(*) FROM device_unbind_requests WHERE status IN ('COMPLETED_VERIFIED', 'API_VERIFIED')").fetchone()[0]
+        unbind_manual = conn.execute("SELECT COUNT(*) FROM device_unbind_requests WHERE status = 'MANUAL_REVIEWED'").fetchone()[0]
         reminders_sent = conn.execute("SELECT COUNT(*) FROM reminders_sent_ledger").fetchone()[0]
 
     return {
@@ -245,6 +248,7 @@ def customer_vault_summary():
             "pending_operator": unbind_pending,
             "processing": unbind_processing,
             "completed_verified": unbind_verified,
+            "manual_reviewed": unbind_manual,
         },
         "reminders_sent_count": reminders_sent,
         "reminder_scheduler_status": scheduler.get_status(),
