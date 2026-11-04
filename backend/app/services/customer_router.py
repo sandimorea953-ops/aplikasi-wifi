@@ -124,7 +124,7 @@ class CustomerSessionRouter:
         self.store = store or get_customer_store()
         self.outbound_sent = 0
         self.state = "MENU"
-        self.last_selected_pkg: InternetPackage = PACKAGES[1]  # Default 5 GB
+        self.last_selected_pkg: InternetPackage | None = None  # Explicit selection only; NO silent fallback!
         self.current_order: OrderSnapshot | None = None
         self.active_demo_voucher: VoucherSnapshot | None = None
         self.last_interactive: dict | None = None
@@ -168,7 +168,17 @@ class CustomerSessionRouter:
 
     def stage_package(self, pkg: InternetPackage) -> OrderSnapshot:
         """P0: Explicitly stage an immutable OrderSnapshot when a package is selected.
-        Clears any stale voucher from prior orders!"""
+        Clears any stale voucher from prior orders and cancels any prior unfulfilled order."""
+        if self.current_order and self.current_order.order_status in (
+            OrderStatus.DRAFT, OrderStatus.CONFIRMED, OrderStatus.WAITING_PAYMENT
+        ):
+            if self.current_order.package_code != pkg.code:
+                try:
+                    cancelled = self.current_order.with_status(OrderStatus.CANCELLED, PaymentStatus.FAILED)
+                    self.store.save_order(cancelled)
+                except Exception as e:
+                    logger.warning(f"Failed to cancel previous order {self.current_order.order_id}: {e}")
+
         self.last_selected_pkg = pkg
         self.active_demo_voucher = None  # CRITICAL FIX: NEVER reuse old voucher!
         order = OrderSnapshot.from_package(pkg=pkg, customer_phone=self.recipient)
@@ -244,7 +254,15 @@ class CustomerSessionRouter:
 
     def get_buy_simulation_interactive(self) -> dict:
         """P1: Staged Order Confirmation before payment request."""
-        order = self.current_order or self.stage_package(self.last_selected_pkg)
+        order = self.current_order or (self.stage_package(self.last_selected_pkg) if self.last_selected_pkg else None)
+        if not order:
+            return buttons_message(
+                body=(
+                    "⚠️ *TIDAK ADA PESANAN AKTIF*\n\n"
+                    "Anda belum memilih paket internet. Silakan pilih paket dari katalog terlebih dahulu."
+                ),
+                buttons=[("btn_katalog", "Lihat Paket"), ("btn_main_menu", "Menu Utama")],
+            )
         dur = f"{order.duration_minutes // 1440} Hari" if order.duration_minutes >= 1440 else f"{order.duration_minutes // 60} Jam"
         price_str = f"Rp{order.price_idr:,}".replace(",", ".")
         quota_gb = order.quota_mb // 1024
@@ -267,7 +285,15 @@ class CustomerSessionRouter:
 
     def get_waiting_payment_interactive(self) -> dict:
         """P1: Waiting Payment with QRIS Sandbox."""
-        order = self.current_order or self.stage_package(self.last_selected_pkg)
+        order = self.current_order or (self.stage_package(self.last_selected_pkg) if self.last_selected_pkg else None)
+        if not order:
+            return buttons_message(
+                body=(
+                    "⚠️ *TIDAK ADA PEMBAYARAN MENUNGGU*\n\n"
+                    "Anda belum memiliki tagihan pembayaran aktif. Silakan pilih paket dari katalog."
+                ),
+                buttons=[("btn_katalog", "Lihat Paket"), ("btn_main_menu", "Menu Utama")],
+            )
         price_str = f"Rp{order.price_idr:,}".replace(",", ".")
         quota_gb = order.quota_mb // 1024
         body = (
@@ -287,10 +313,22 @@ class CustomerSessionRouter:
 
     def get_payment_confirmed_interactive(self) -> dict:
         """P0 & P0.3: Fulfill voucher strictly matching OrderSnapshot."""
-        order = self.current_order or self.stage_package(self.last_selected_pkg)
+        order = self.current_order or (self.stage_package(self.last_selected_pkg) if self.last_selected_pkg else None)
+        if not order:
+            return buttons_message(
+                body=(
+                    "⚠️ *TIDAK ADA PESANAN UNTUK DIKONFIRMASI*\n\n"
+                    "Silakan pilih paket internet terlebih dahulu dari katalog."
+                ),
+                buttons=[("btn_katalog", "Lihat Paket"), ("btn_main_menu", "Menu Utama")],
+            )
 
-        # Provision voucher strictly from the current order
-        voucher = VoucherSnapshot.from_order(order)
+        # Idempotent check: if voucher already exists for this order, reuse it without generating a new one
+        existing_voucher = self.store.get_voucher_by_order_id(order.order_id)
+        if existing_voucher:
+            voucher = existing_voucher
+        else:
+            voucher = VoucherSnapshot.from_order(order)
 
         # STRICT CROSS-VALIDATION (P0.3)
         try:
@@ -309,10 +347,11 @@ class CustomerSessionRouter:
                 buttons=[("btn_support", "Bantuan Admin"), ("btn_main_menu", "Menu Utama")],
             )
 
-        # Mark order fulfilled and save voucher to vault
+        # Mark order fulfilled and save voucher to vault if not previously saved
         self.current_order = order.with_status(OrderStatus.FULFILLED, PaymentStatus.PAID)
         self.store.save_order(self.current_order)
-        self.store.save_voucher(voucher, self.recipient, order.order_id)
+        if not existing_voucher:
+            self.store.save_voucher(voucher, self.recipient, order.order_id)
         self.active_demo_voucher = voucher
 
         quota_gb = voucher.quota_mb // 1024
@@ -470,8 +509,8 @@ class CustomerSessionRouter:
     def get_repurchase_interactive(self) -> dict:
         """P8: Repurchase last successful package."""
         last_order = self.store.get_last_successful_order(self.recipient)
-        if last_order:
-            pkg = get_package_by_code(last_order.package_code) or self.packages[0]
+        pkg = get_package_by_code(last_order.package_code) if last_order else None
+        if last_order and pkg:
             dur = f"{pkg.duration_minutes // 1440} Hari" if pkg.duration_minutes >= 1440 else f"{pkg.duration_minutes // 60} Jam"
             price_str = f"Rp{pkg.price_idr:,}".replace(",", ".")
             quota_gb = pkg.quota_mb // 1024
@@ -612,7 +651,12 @@ class CustomerSessionRouter:
         )
 
     def get_buy_simulation_text(self) -> str:
-        order = self.current_order or self.stage_package(self.last_selected_pkg)
+        order = self.current_order or (self.stage_package(self.last_selected_pkg) if self.last_selected_pkg else None)
+        if not order:
+            return (
+                "⚠️ *TIDAK ADA PESANAN AKTIF*\n\n"
+                "Anda belum memilih paket internet. Balas *'1'* untuk melihat katalog paket."
+            )
         dur = f"{order.duration_minutes // 1440} Hari" if order.duration_minutes >= 1440 else f"{order.duration_minutes // 60} Jam"
         price_str = f"Rp{order.price_idr:,}".replace(",", ".")
         quota_gb = order.quota_mb // 1024
@@ -629,7 +673,12 @@ class CustomerSessionRouter:
         )
 
     def get_waiting_payment_text(self) -> str:
-        order = self.current_order or self.stage_package(self.last_selected_pkg)
+        order = self.current_order or (self.stage_package(self.last_selected_pkg) if self.last_selected_pkg else None)
+        if not order:
+            return (
+                "⚠️ *TIDAK ADA PEMBAYARAN MENUNGGU*\n\n"
+                "Anda belum memiliki tagihan pembayaran aktif. Balas *'1'* untuk memilih paket."
+            )
         price_str = f"Rp{order.price_idr:,}".replace(",", ".")
         return (
             f"💳 *MENUNGGU PEMBAYARAN QRIS SANDBOX*\n\n"
@@ -640,8 +689,18 @@ class CustomerSessionRouter:
         )
 
     def get_payment_confirmed_text(self) -> str:
-        order = self.current_order or self.stage_package(self.last_selected_pkg)
-        v = self.active_demo_voucher or VoucherSnapshot.from_order(order)
+        order = self.current_order or (self.stage_package(self.last_selected_pkg) if self.last_selected_pkg else None)
+        if not order:
+            return (
+                "⚠️ *TIDAK ADA PESANAN UNTUK DIKONFIRMASI*\n\n"
+                "Silakan pilih paket internet terlebih dahulu dari katalog."
+            )
+        existing_v = self.store.get_voucher_by_order_id(order.order_id)
+        v = self.active_demo_voucher or existing_v or VoucherSnapshot.from_order(order)
+        # Strict validation
+        if v.package_code != order.package_code or v.quota_bytes != order.quota_bytes:
+            logger.critical(f"FATAL: Voucher mismatch in text generator: order={order.package_code}, voucher={v.package_code}")
+            v = VoucherSnapshot.from_order(order)
         quota_gb = v.quota_mb // 1024
         dur_str = f"{v.duration_minutes // 1440} Hari" if v.duration_minutes >= 1440 else f"{v.duration_minutes // 60} Jam"
         return (
@@ -710,8 +769,8 @@ class CustomerSessionRouter:
 
     def get_repurchase_text(self) -> str:
         last_order = self.store.get_last_successful_order(self.recipient)
-        if last_order:
-            pkg = get_package_by_code(last_order.package_code) or self.packages[0]
+        pkg = get_package_by_code(last_order.package_code) if last_order else None
+        if last_order and pkg:
             dur = f"{pkg.duration_minutes // 1440} Hari" if pkg.duration_minutes >= 1440 else f"{pkg.duration_minutes // 60} Jam"
             price_str = f"Rp{pkg.price_idr:,}".replace(",", ".")
             quota_gb = pkg.quota_mb // 1024
@@ -837,7 +896,7 @@ class CustomerSessionRouter:
             return (self.get_menu_text(), "MENU_REPLY", self.state)
 
         if sel in ("btn_back", "btn_kembali"):
-            if self.state == "PURCHASE":
+            if self.state == "PURCHASE" and self.last_selected_pkg:
                 self.state = "PACKAGE_DETAIL"
                 self.last_interactive = self.get_detail_interactive(self.last_selected_pkg)
                 return (self.get_detail_text(self.last_selected_pkg), "DETAIL_REPLY", self.state)
@@ -916,6 +975,7 @@ class CustomerSessionRouter:
             # Check if user typed package name or clicked package directly from menu
             pkg = self._match_pkg(text, sel)
             if pkg:
+                self.stage_package(pkg)
                 self.state = "PACKAGE_DETAIL"
                 self.last_interactive = self.get_detail_interactive(pkg)
                 return (self.get_detail_text(pkg), "DETAIL_REPLY", self.state)
@@ -936,12 +996,14 @@ class CustomerSessionRouter:
             if text in [str(i) for i in range(1, 9)]:
                 idx = int(text) - 1
                 pkg = sorted_pkgs[idx]
+                self.stage_package(pkg)
                 self.state = "PACKAGE_DETAIL"
                 self.last_interactive = self.get_detail_interactive(pkg)
                 return (self.get_detail_text(pkg), "DETAIL_REPLY", self.state)
 
             pkg = self._match_pkg(text, sel)
             if pkg:
+                self.stage_package(pkg)
                 self.state = "PACKAGE_DETAIL"
                 self.last_interactive = self.get_detail_interactive(pkg)
                 return (self.get_detail_text(pkg), "DETAIL_REPLY", self.state)
@@ -965,10 +1027,15 @@ class CustomerSessionRouter:
 
             pkg = self._match_pkg(text, sel)
             if pkg:
+                self.stage_package(pkg)
                 self.last_interactive = self.get_detail_interactive(pkg)
                 return (self.get_detail_text(pkg), "DETAIL_REPLY", self.state)
 
             # Contextual hint
+            if not self.last_selected_pkg:
+                self.state = "CATALOG"
+                self.last_interactive = self.get_packages_interactive()
+                return (self.get_packages_text(), "CATALOG_HINT_REPLY", self.state)
             q_gb = self.last_selected_pkg.quota_mb // 1024
             self.last_interactive = self.get_detail_interactive(self.last_selected_pkg)
             return (
@@ -984,6 +1051,14 @@ class CustomerSessionRouter:
         # STATE: PURCHASE (Order Confirmation)
         # ---------------------------------------------------------------------
         elif self.state == "PURCHASE":
+            # If customer picks another package directly (e.g. clicks old pkg list or sends package keyword):
+            pkg = self._match_pkg(text, sel)
+            if pkg:
+                self.stage_package(pkg)
+                self.state = "PACKAGE_DETAIL"
+                self.last_interactive = self.get_detail_interactive(pkg)
+                return (self.get_detail_text(pkg), "DETAIL_REPLY", self.state)
+
             # If requesting QRIS payment -> moves to WAITING_PAYMENT
             if text in ("qris", "qris sandbox") or sel == "btn_qris_pay":
                 self.state = "WAITING_PAYMENT"
@@ -1000,8 +1075,8 @@ class CustomerSessionRouter:
                 return (self.get_payment_confirmed_text(), "PAYMENT_CONFIRMED_REPLY", self.state)
 
             # Contextual protection against accidental reset
-            q_gb = self.current_order.quota_mb // 1024 if self.current_order else (self.last_selected_pkg.quota_mb // 1024)
-            price = self.current_order.price_idr if self.current_order else self.last_selected_pkg.price_idr
+            q_gb = self.current_order.quota_mb // 1024 if self.current_order else (self.last_selected_pkg.quota_mb // 1024 if self.last_selected_pkg else 0)
+            price = self.current_order.price_idr if self.current_order else (self.last_selected_pkg.price_idr if self.last_selected_pkg else 0)
             self.last_interactive = self.get_buy_simulation_interactive()
             return (
                 f"🛒 *Pesanan Anda: {q_gb} GB (Rp{price:,})*\n\n"
@@ -1015,6 +1090,14 @@ class CustomerSessionRouter:
         # STATE: WAITING_PAYMENT (P1)
         # ---------------------------------------------------------------------
         elif self.state == "WAITING_PAYMENT":
+            # If customer picks another package directly:
+            pkg = self._match_pkg(text, sel)
+            if pkg:
+                self.stage_package(pkg)
+                self.state = "PACKAGE_DETAIL"
+                self.last_interactive = self.get_detail_interactive(pkg)
+                return (self.get_detail_text(pkg), "DETAIL_REPLY", self.state)
+
             if text in ("simulasi", "bayar", "lunas") or sel in ("btn_simulate_pay", "btn_confirm_pay"):
                 self.state = "PAYMENT_CONFIRMED"
                 self.last_interactive = self.get_payment_confirmed_interactive()
@@ -1036,12 +1119,31 @@ class CustomerSessionRouter:
         # STATE: PAYMENT_CONFIRMED / PAYMENT_MOCK
         # ---------------------------------------------------------------------
         elif self.state in ("PAYMENT_CONFIRMED", "PAYMENT_MOCK"):
+            # Idempotent repeated payment or confirmation click
+            if sel in ("btn_confirm_pay", "btn_simulate_pay") or text in ("bayar", "simulasi", "lunas", "konfirmasi", "confirm"):
+                self.last_interactive = self.get_payment_confirmed_interactive()
+                return (self.get_payment_confirmed_text(), "PAYMENT_CONFIRMED_REPLY", self.state)
+
             if text in ("kuota", "cek kuota", "masa aktif", "3", "cek") or sel == "btn_quota":
                 self.state = "QUOTA"
                 self.last_interactive = self.get_quota_interactive()
                 return (self.get_quota_text(), "QUOTA_REPLY", self.state)
 
-            if text in ("beli lagi", "beli voucher", "beli", "1") or sel == "btn_buy_more":
+            if text in ("beli lagi", "repurchase") or sel == "btn_buy_more":
+                self.state = "REPURCHASE"
+                self.last_interactive = self.get_repurchase_interactive()
+                return (self.get_repurchase_text(), "REPURCHASE_REPLY", self.state)
+
+            if sel == "btn_repurchase_same":
+                last_order = self.store.get_last_successful_order(self.recipient)
+                pkg = get_package_by_code(last_order.package_code) if last_order else None
+                if pkg:
+                    self.stage_package(pkg)
+                    self.state = "PURCHASE"
+                    self.last_interactive = self.get_buy_simulation_interactive()
+                    return (self.get_buy_simulation_text(), "BUY_SIMULATION_REPLY", self.state)
+
+            if text in ("beli voucher", "beli", "1") or sel == "btn_catalog":
                 self.state = "CATALOG"
                 self.last_interactive = self.get_packages_interactive()
                 return (self.get_packages_text(), "PACKAGES_REPLY", self.state)
@@ -1112,7 +1214,15 @@ class CustomerSessionRouter:
         elif self.state == "REPURCHASE":
             if text in ("beli", "beli paket sama", "ya", "1") or sel == "btn_repurchase_same":
                 last_order = self.store.get_last_successful_order(self.recipient)
-                pkg = get_package_by_code(last_order.package_code) if last_order else self.packages[0]
+                if not last_order:
+                    self.state = "CATALOG"
+                    self.last_interactive = self.get_packages_interactive()
+                    return ("Belum ada riwayat pembelian. Silakan pilih paket dari katalog:\n\n" + self.get_packages_text(), "PACKAGES_REPLY", self.state)
+                pkg = get_package_by_code(last_order.package_code)
+                if not pkg:
+                    self.state = "CATALOG"
+                    self.last_interactive = self.get_packages_interactive()
+                    return ("Paket sebelumnya tidak ditemukan di katalog. Silakan pilih paket baru:\n\n" + self.get_packages_text(), "PACKAGES_REPLY", self.state)
                 self.stage_package(pkg)
                 self.state = "PURCHASE"
                 self.last_interactive = self.get_buy_simulation_interactive()
@@ -1131,7 +1241,12 @@ class CustomerSessionRouter:
         # STATE: QUOTA / HISTORY / SUPPORT
         # ---------------------------------------------------------------------
         elif self.state in ("QUOTA", "HISTORY", "SUPPORT"):
-            if text in ("1", "beli", "beli voucher", "beli lagi") or sel == "btn_buy_more":
+            if text in ("beli lagi", "repurchase") or sel == "btn_buy_more":
+                self.state = "REPURCHASE"
+                self.last_interactive = self.get_repurchase_interactive()
+                return (self.get_repurchase_text(), "REPURCHASE_REPLY", self.state)
+
+            if text in ("1", "beli", "beli voucher", "katalog"):
                 self.state = "CATALOG"
                 self.last_interactive = self.get_packages_interactive()
                 return (self.get_packages_text(), "PACKAGES_REPLY", self.state)

@@ -194,3 +194,14 @@ def validate_order_voucher_match(order: OrderSnapshot, voucher: VoucherSnapshot)
 
     return True
 
+
+def validate_payment_amount(order: OrderSnapshot, amount_paid: int) -> bool:
+    """Ensure payment received strictly matches order and catalog price."""
+    if amount_paid != order.price_idr:
+        raise FulfillmentMismatchError(
+            f"Payment amount mismatch: order requires Rp{order.price_idr:,}, received Rp{amount_paid:,}",
+            order,
+        )
+    return True
+
+

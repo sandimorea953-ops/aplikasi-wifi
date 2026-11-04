@@ -216,6 +216,13 @@ class CustomerDataStore:
                 return None
             return self._row_to_voucher(row)
 
+    def get_voucher_by_order_id(self, order_id: str) -> VoucherSnapshot | None:
+        with self._get_connection() as conn:
+            row = conn.execute("SELECT * FROM customer_vouchers WHERE order_id = ?", (order_id,)).fetchone()
+            if not row:
+                return None
+            return self._row_to_voucher(row)
+
     def get_active_vouchers_for_customer(self, customer_phone: str) -> list[VoucherSnapshot]:
         clean = "".join(filter(str.isdigit, customer_phone))
         with self._get_connection() as conn:
