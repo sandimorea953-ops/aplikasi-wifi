@@ -323,6 +323,7 @@ def process_api_co_id_webhook(
     signature_header: str | None,
     settings: Settings,
     corr_id: str | None = None,
+    dry_run: bool = False,
 ) -> dict:
     global _total_outbound_sent, _total_interactive_sent, _total_text_fallback_sent
     global _total_rate_limited, _total_inbound_processed, _cost_alert_triggered
@@ -498,7 +499,7 @@ def process_api_co_id_webhook(
             }
 
         # Check mode: PILOT vs MOCK
-        if settings.api_co_id_mode == "PILOT":
+        if settings.api_co_id_mode == "PILOT" and not dry_run:
             limit_mode = getattr(settings, "api_co_id_outbound_limit_mode", "LIMITED_PILOT")
 
             # A. LIMITED_PILOT Mode: Enforce fixed pilot budget
@@ -668,15 +669,18 @@ def process_api_co_id_webhook(
 async def api_co_id_webhook_events(
     request: Request,
     x_webhook_signature: Annotated[str | None, Header(alias="X-Webhook-Signature")] = None,
+    x_dry_run: Annotated[str | None, Header(alias="X-Dry-Run")] = None,
     settings: Settings = Depends(get_config),
 ):
     """API.CO.ID Webhook POST endpoint for inbound WhatsApp messages."""
     corr_id = uuid.uuid4().hex[:8]
     raw_body = await request.body()
+    dry_run_flag = (x_dry_run or "").lower() in ("true", "1", "yes")
     result = process_api_co_id_webhook(
         raw_body=raw_body,
         signature_header=x_webhook_signature,
         settings=settings,
         corr_id=corr_id,
+        dry_run=dry_run_flag,
     )
     return JSONResponse(status_code=200, content=result, headers={"X-Correlation-ID": corr_id})
