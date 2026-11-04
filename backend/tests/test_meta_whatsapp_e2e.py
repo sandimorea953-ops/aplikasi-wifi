@@ -150,7 +150,7 @@ class TestMetaWhatsAppE2E(unittest.TestCase):
         self.assertIn("PERMINTAAN LEPAS MAC", out8_prompt)
         self._send_inbound("Ya")
         out8 = self.dispatched_messages[-1]["text"]["body"]
-        self.assertIn("PERMINTAAN LEPAS MAC BERHASIL", out8)
+        self.assertIn("PERMINTAAN LEPAS MAC", out8)
         self.assertIn("UNB-", out8)
 
         # 10. Riwayat Transaksi (Choice 4 from Menu)

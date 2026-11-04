@@ -35,7 +35,7 @@ from app.domain.order_snapshot import (
     validate_order_voucher_match,
     FulfillmentMismatchError,
 )
-from app.domain.customer_store import get_customer_store, CustomerDataStore
+from app.domain.customer_store import get_customer_store, CustomerDataStore, UnbindTicketStatus
 
 logger = logging.getLogger("biconnect.customer_router")
 
@@ -127,9 +127,12 @@ def mask_voucher_code(code: str | None) -> str:
 
 
 class VoucherAttemptRateLimiter:
-    """Rate limiter for failed voucher code input attempts per customer phone.
-    Enforces max 5 failed attempts per 15-minute sliding window.
+    """Sliding-window rate limiter per phone number to prevent brute-force voucher probing.
+
+    Durable across sessions and worker processes via SQLite/PostgreSQL customer_vault,
+    with local in-memory fallback.
     """
+
     def __init__(self, max_attempts: int = 5, window_seconds: float = 900.0):
         self.max_attempts = max_attempts
         self.window_seconds = window_seconds
@@ -138,6 +141,10 @@ class VoucherAttemptRateLimiter:
 
     def is_rate_limited(self, phone: str) -> bool:
         clean = re.sub(r"\D", "", phone)
+        try:
+            return get_customer_store().is_voucher_rate_limited(clean, self.max_attempts, self.window_seconds)
+        except Exception:
+            pass
         now = time.time()
         with self._lock:
             attempts = self._failed_attempts.get(clean, [])
@@ -145,8 +152,12 @@ class VoucherAttemptRateLimiter:
             self._failed_attempts[clean] = attempts
             return len(attempts) >= self.max_attempts
 
-    def record_failed_attempt(self, phone: str) -> int:
+    def record_failed_attempt(self, phone: str, voucher_code: str = "") -> int:
         clean = re.sub(r"\D", "", phone)
+        try:
+            return get_customer_store().record_voucher_failed_attempt(clean, voucher_code, self.max_attempts, self.window_seconds)
+        except Exception:
+            pass
         now = time.time()
         with self._lock:
             attempts = self._failed_attempts.get(clean, [])
@@ -158,10 +169,19 @@ class VoucherAttemptRateLimiter:
 
     def reset(self, phone: str):
         clean = re.sub(r"\D", "", phone)
+        try:
+            get_customer_store().reset_voucher_attempts(clean)
+        except Exception:
+            pass
         with self._lock:
             self._failed_attempts.pop(clean, None)
 
     def clear(self):
+        try:
+            with get_customer_store()._get_connection() as conn:
+                conn.execute("DELETE FROM voucher_attempt_logs")
+        except Exception:
+            pass
         with self._lock:
             self._failed_attempts.clear()
 
@@ -594,28 +614,29 @@ class CustomerSessionRouter:
         unbind_req_id: str | None = None,
         vcode: str | None = None,
         mac: str | None = None,
-        is_mock: bool = True,
+        is_mock: bool = False,
+        is_verified: bool = False,
     ) -> dict:
         req_id = unbind_req_id or f"UNB-{datetime.now(timezone.utc).strftime('%Y%m%d')}-001"
         v_str = mask_voucher_code(vcode) if vcode else "VC-***"
         mac_str = mask_mac(mac) if mac else "00:1A:***:3C:EF"
 
-        if is_mock:
-            status_line = "*TERLEPAS (MOCK) / ANTRIAN ADMIN TERCATAT*"
+        if is_verified:
+            status_line = "*TERVERIFIKASI LEPAS (COMPLETED_VERIFIED)*"
             info_line = (
-                "MAC telah berhasil dilepas dari voucher.\n"
+                f"MAC `{mac_str}` telah resmi terlepas dari voucher `{v_str}` berdasarkan verifikasi Ruijie Cloud.\n"
                 "Anda sekarang dapat menyambungkan HP baru ke WiFi 'BiConnect Hotspot' lalu login dengan kode voucher Anda."
             )
         else:
-            status_line = "*MENUNGGU PELEPASAN OLEH OPERATOR*"
+            status_line = "*MENUNGGU PROSES OPERATOR (UNBIND_REQUESTED)*"
             info_line = (
                 "⚠️ _Catatan: Karena API resmi Ruijie belum menyediakan pelepasan otomatis, tiket Anda telah dicatat "
-                "dalam antrean operator dan akan diproses secepatnya tanpa mengubah kuota atau masa aktif voucher Anda._\n"
-                "Setelah operator memproses tiket, Anda dapat login di HP baru."
+                "dalam antrean operator dan kuota/masa aktif voucher Anda tetap aman._\n"
+                "Setelah operator memproses tiket dan memverifikasi pelepasan pada sistem Ruijie Cloud, Anda baru dapat login di HP baru."
             )
 
         body = (
-            "✅ *PERMINTAAN LEPAS MAC DITERIMA*\n\n"
+            "📋 *TIKET PERMINTAAN LEPAS MAC DITERIMA*\n\n"
             f"• Tiket Permintaan: *`{req_id}`*\n"
             f"• Voucher: *`{v_str}`*\n"
             f"• MAC Perangkat: *`{mac_str}`*\n"
@@ -939,27 +960,29 @@ class CustomerSessionRouter:
         unbind_req_id: str | None = None,
         vcode: str | None = None,
         mac: str | None = None,
-        is_mock: bool = True,
+        is_mock: bool = False,
+        is_verified: bool = False,
     ) -> str:
         req_id = unbind_req_id or f"UNB-{datetime.now(timezone.utc).strftime('%Y%m%d')}-001"
         v_str = mask_voucher_code(vcode) if vcode else "VC-***"
         mac_str = mask_mac(mac) if mac else "00:1A:***:3C:EF"
 
-        if is_mock:
-            status_line = "*TERLEPAS (MOCK) / ANTRIAN ADMIN TERCATAT*"
+        if is_verified:
+            status_line = "*TERVERIFIKASI LEPAS (COMPLETED_VERIFIED)*"
             info_line = (
-                f"MAC `{mac_str}` telah dilepas dari voucher `{v_str}`.\n"
-                "Silakan login di HP baru Anda."
+                f"MAC `{mac_str}` telah resmi terlepas dari voucher `{v_str}` berdasarkan verifikasi Ruijie Cloud.\n"
+                "Silakan login di HP baru Anda sekarang."
             )
         else:
-            status_line = "*MENUNGGU PELEPASAN OLEH OPERATOR*"
+            status_line = "*MENUNGGU PROSES OPERATOR (UNBIND_REQUESTED)*"
             info_line = (
                 "⚠️ _Catatan: Ruijie Cloud belum menyediakan API pelepasan MAC otomatis. Permintaan Anda telah dicatat "
-                "dalam antrean operator dan akan diproses manual tanpa mengubah kuota atau masa aktif voucher Anda._"
+                "dalam antrean operator dan akan diproses manual tanpa mengubah kuota atau masa aktif voucher Anda._\n"
+                "Setelah operator memproses tiket dan memverifikasi pelepasan pada Ruijie Cloud, Anda baru dapat login di HP baru."
             )
 
         return (
-            "✅ *PERMINTAAN LEPAS MAC BERHASIL*\n\n"
+            "📋 *TIKET PERMINTAAN LEPAS MAC DITERIMA*\n\n"
             f"• Tiket: *`{req_id}`*\n"
             f"• Voucher: *`{v_str}`*\n"
             f"• MAC Perangkat: *`{mac_str}`*\n"
@@ -1460,9 +1483,40 @@ class CustomerSessionRouter:
                 self.last_interactive = self.get_unbind_interactive()
                 return (msg, "UNBIND_INPUT_HINT", self.state)
 
+            # Live environment check: demo codes forbidden in production / live
+            is_live_env = False
+            try:
+                from app.core.config import get_settings
+                cfg = get_settings()
+                is_live_env = (
+                    getattr(cfg, "api_co_id_mode", "").upper() == "LIVE"
+                    or getattr(cfg, "environment", "").lower() in ("production", "staging", "live")
+                )
+            except Exception:
+                pass
+
+            if is_live_env and (candidate_code.startswith("VC-DEMO") or candidate_code.startswith("DEMO-")):
+                remaining = _voucher_rate_limiter.record_failed_attempt(self.recipient, candidate_code)
+                _audit_unbind_event(
+                    "DEMO_VOUCHER_FORBIDDEN_IN_LIVE",
+                    {"phone": mask_phone(self.recipient), "code": mask_voucher_code(candidate_code)},
+                    error_code=403,
+                )
+                msg = (
+                    "❌ *KODE DEMO TIDAK BERLAKU DI JARINGAN LIVE*\n\n"
+                    f"Kode voucher `{mask_voucher_code(candidate_code)}` merupakan kode demo dan tidak berlaku "
+                    "pada sistem live BiConnect. Harap gunakan kode voucher resmi Ruijie yang Anda terima.\n\n"
+                    f"Sisa kesempatan percobaan: *{remaining} kali*."
+                )
+                self.last_interactive = buttons_message(
+                    body=msg,
+                    buttons=[("btn_cancel_unbind", "Batal"), ("btn_main_menu", "Menu Utama")],
+                )
+                return (msg, "UNBIND_DEMO_FORBIDDEN_REPLY", self.state)
+
             # Exact match lookup
             v = self.store.get_voucher(candidate_code)
-            if not v and self.active_demo_voucher and self.active_demo_voucher.code.upper() == candidate_code:
+            if not is_live_env and not v and self.active_demo_voucher and self.active_demo_voucher.code.upper() == candidate_code:
                 v = self.active_demo_voucher
 
             if not v:
@@ -1639,47 +1693,61 @@ class CustomerSessionRouter:
                     return (self.get_unbind_confirmed_text(self.last_unbind_req_id, vcode=vcode, mac=mac_to_unbind), "UNBIND_CONFIRMED_REPLY", self.state)
 
                 with get_voucher_lock(vcode):
-                    from app.core.config import get_settings
-                    cfg = get_settings()
-                    ruijie_enabled = getattr(cfg, "ruijie_voucher_unbind_enabled", False)
-                    is_test = getattr(cfg, "environment", "") == "test"
+                    with self.store.acquire_voucher_concurrency_lock(vcode) as db_locked:
+                        if not db_locked:
+                            _audit_unbind_event(
+                                "VOUCHER_CONCURRENCY_LOCKED",
+                                {"voucher": mask_voucher_code(vcode)},
+                                error_code=409,
+                            )
+                            msg = (
+                                "⚠️ *PERMINTAAN SEDANG DIPROSES*\n\n"
+                                f"Permintaan pelepasan untuk voucher `{mask_voucher_code(vcode)}` sedang diproses dalam transaksi lain. "
+                                "Harap tunggu beberapa saat sebelum mencoba kembali."
+                            )
+                            self.last_interactive = buttons_message(
+                                body=msg,
+                                buttons=[("dev_guide", "Panduan Login"), ("btn_main_menu", "Menu Utama")],
+                            )
+                            return (msg, "UNBIND_CONCURRENCY_CONFLICT_REPLY", self.state)
 
-                    if ruijie_enabled:
-                        req_status = "LIVE_UNBOUND"
-                        notes = "Unbound via Ruijie official API"
-                    else:
-                        req_status = "MOCK_UNBOUND" if is_test else "PENDING_OPERATOR"
-                        notes = "Ruijie voucher unbind API unverified; operator ticket created" if not is_test else "Mock unbind in test mode"
+                        from app.core.config import get_settings
+                        cfg = get_settings()
+                        ruijie_enabled = getattr(cfg, "ruijie_voucher_unbind_enabled", False)
 
-                    req_id = self.store.create_unbind_request(
-                        customer_phone=self.recipient,
-                        voucher_code=vcode,
-                        mac_address=mac_to_unbind,
-                        action_token=self.action_token or "TOK-001",
-                        status=req_status,
-                        notes=notes,
-                    )
+                        # Ticket is created in UNBIND_REQUESTED condition
+                        # NEVER state UNBIND_SUCCESS upon ticket creation!
+                        req_status = UnbindTicketStatus.UNBIND_REQUESTED
+                        notes = "Customer unbind requested; awaiting operator Ruijie Cloud manual action & telemetry verification"
 
-                    if is_test or ruijie_enabled:
-                        self.store.remove_bound_mac_from_voucher(vcode, mac_to_unbind)
-                        if self.active_demo_voucher and self.active_demo_voucher.code == vcode:
-                            self.active_demo_voucher.bound_devices = [m for m in self.active_demo_voucher.bound_devices if m != mac_to_unbind]
+                        req_id = self.store.create_unbind_request(
+                            customer_phone=self.recipient,
+                            voucher_code=vcode,
+                            mac_address=mac_to_unbind,
+                            action_token=self.action_token or "TOK-001",
+                            status=req_status,
+                            notes=notes,
+                        )
 
-                    self.last_unbind_req_id = req_id
-                    self.last_unbind_voucher = vcode
-                    self.last_unbind_mac = mac_to_unbind
-                    _audit_unbind_event(
-                        "UNBIND_EXECUTED",
-                        {"ticket_id": req_id, "voucher": mask_voucher_code(vcode), "mac": mask_mac(mac_to_unbind), "status": req_status},
-                    )
+                        # CRITICAL ARCHITECTURAL GUARANTEE:
+                        # DO NOT delete, clear, or mutate local MAC data in customer_vault upon ticket creation!
+                        # Bound MAC data strictly follows Ruijie Cloud as authoritative Source of Truth.
+                        # Local MAC is ONLY detached when Ruijie telemetry confirms detachment (via operator verification flow).
 
-                    self.pending_unbind_voucher = None
-                    self.pending_unbind_mac = None
-                    self.state = "DEVICES"
+                        self.last_unbind_req_id = req_id
+                        self.last_unbind_voucher = vcode
+                        self.last_unbind_mac = mac_to_unbind
+                        _audit_unbind_event(
+                            "UNBIND_TICKET_CREATED",
+                            {"ticket_id": req_id, "voucher": mask_voucher_code(vcode), "mac": mask_mac(mac_to_unbind), "status": req_status},
+                        )
 
-                    is_mock = is_test or (req_status == "MOCK_UNBOUND")
-                    self.last_interactive = self.get_unbind_confirmed_interactive(req_id, vcode=vcode, mac=mac_to_unbind, is_mock=is_mock)
-                    return (self.get_unbind_confirmed_text(req_id, vcode=vcode, mac=mac_to_unbind, is_mock=is_mock), "UNBIND_CONFIRMED_REPLY", self.state)
+                        self.pending_unbind_voucher = None
+                        self.pending_unbind_mac = None
+                        self.state = "DEVICES"
+
+                        self.last_interactive = self.get_unbind_confirmed_interactive(req_id, vcode=vcode, mac=mac_to_unbind, is_mock=False, is_verified=False)
+                        return (self.get_unbind_confirmed_text(req_id, vcode=vcode, mac=mac_to_unbind, is_mock=False, is_verified=False), "UNBIND_CONFIRMED_REPLY", self.state)
 
             self.last_interactive = self.get_unbind_confirm_interactive()
             return (self.get_unbind_confirm_text(), "UNBIND_CONFIRM_HINT", self.state)

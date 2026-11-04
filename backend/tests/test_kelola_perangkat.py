@@ -83,28 +83,29 @@ class KelolaPerangkatTestSuite(unittest.TestCase):
         self.assertIn("Token Tindakan", reply_conf)
         self.assertIn("VC-TEST-***", reply_conf)
 
-        # Step 3: Confirm unbind -> Request is recorded and MAC is unbound
+        # Step 3: Confirm unbind -> Request is recorded and MAC remains safely bound
         reply_done, phase_done, state_done = self.router.process(text="ya", selected_id="btn_confirm_unbind")
         self.assertEqual(state_done, "DEVICES")
-        self.assertIn("PERMINTAAN LEPAS MAC BERHASIL", reply_done)
+        self.assertIn("PERMINTAAN LEPAS MAC", reply_done)
 
         # Check record in customer store
         records = self.store.get_unbind_requests(self.phone)
         self.assertEqual(len(records), 1)
         self.assertEqual(records[0]["customer_phone"], self.phone)
         self.assertEqual(records[0]["voucher_code"], "VC-TEST-001")
-        self.assertIn(records[0]["status"], ("PENDING_OPERATOR", "MOCK_UNBOUND"))
+        self.assertIn(records[0]["status"], ("UNBIND_REQUESTED", "PENDING_OPERATOR", "MOCK_UNBOUND"))
 
-        # Verify ticket was queued and MAC remains safely bound until operator approval
+        # Verify ticket was queued and MAC remains safely bound until operator verification
         updated_v = self.store.get_voucher("VC-TEST-001")
-        if records[0]["status"] == "PENDING_OPERATOR":
-            self.assertEqual(updated_v.bound_devices, ["00:1A:2B:3C:D4:E5"])
-            # Operator resolves ticket manually
-            self.store.remove_bound_mac_from_voucher("VC-TEST-001", "00:1A:2B:3C:D4:E5")
-            self.store.resolve_unbind_request(records[0]["request_id"], "RESOLVED", "Unbound by operator")
-            self.assertEqual(self.store.get_voucher("VC-TEST-001").bound_devices, [])
-        else:
-            self.assertEqual(updated_v.bound_devices, [])
+        self.assertEqual(updated_v.bound_devices, ["00:1A:2B:3C:D4:E5"])
+
+        # Operator verifies against Ruijie telemetry (target MAC detached) and completes
+        success, msg, rec = self.store.operator_verify_and_complete_unbind(
+            records[0]["request_id"], "OPERATOR-01", ruijie_telemetry_macs=[]
+        )
+        self.assertTrue(success)
+        self.assertEqual(rec["status"], "COMPLETED_VERIFIED")
+        self.assertEqual(self.store.get_voucher("VC-TEST-001").bound_devices, [])
 
     def test_04_backward_compatibility_for_legacy_unbind_id(self):
         """Test that legacy row id 'menu_unbind' routes directly into Kelola Perangkat."""

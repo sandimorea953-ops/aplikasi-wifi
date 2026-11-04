@@ -95,7 +95,10 @@ class SimpleVoucherUnbindTestSuite(unittest.TestCase):
         self.assertEqual(len(tickets), 1)
         self.assertEqual(tickets[0]["voucher_code"], "VC-80GB-ABCD")
         self.assertEqual(tickets[0]["mac_address"], "00:1A:2B:3C:D4:E5")
-        self.assertIn(tickets[0]["status"], ("PENDING_OPERATOR", "MOCK_UNBOUND"))
+        self.assertIn(tickets[0]["status"], ("UNBIND_REQUESTED", "PENDING_OPERATOR", "MOCK_UNBOUND"))
+        # Verify local bound MAC is NOT mutated upon ticket creation (Ruijie Source of Truth)
+        v_check = self.store.get_voucher("VC-80GB-ABCD")
+        self.assertEqual(v_check.bound_devices, ["00:1A:2B:3C:D4:E5"])
 
     def test_02_invalid_voucher_code_rejected(self):
         """Test non-existent voucher code is rejected with exact match error and counter."""
@@ -250,7 +253,9 @@ class SimpleVoucherUnbindTestSuite(unittest.TestCase):
         tickets = self.store.get_unbind_requests(self.phone)
         self.assertEqual(len(tickets), 1)
         # Never claims automated live unbind when ruijie_voucher_unbind_enabled is false
-        self.assertIn(tickets[0]["status"], ("PENDING_OPERATOR", "MOCK_UNBOUND"))
+        self.assertIn(tickets[0]["status"], ("UNBIND_REQUESTED", "PENDING_OPERATOR", "MOCK_UNBOUND"))
+        # Verify local MAC remains unchanged
+        self.assertEqual(self.store.get_voucher("VC-80GB-ABCD").bound_devices, ["00:1A:2B:3C:D4:E5"])
 
     def test_10_regression_all_eight_packages_and_catalog_intact(self):
         """Verify that catalog, all 8 canonical packages, and purchase simulation are unaffected."""
@@ -273,6 +278,103 @@ class SimpleVoucherUnbindTestSuite(unittest.TestCase):
             # Back to catalog
             self.router.process(selected_id="btn_catalog")
             self.assertEqual(self.router.state, "CATALOG")
+
+
+
+    def test_11_operator_verification_workflow_success_and_failure(self):
+        """Test operator workflow with Ruijie telemetry as authoritative Source of Truth.
+
+        Condition Separation:
+        1. UNBIND_REQUESTED: Initial submission.
+        2. UNBIND_PROCESSING: Operator starts processing.
+        3. PENDING_VERIFICATION: Telemetry check failed (target MAC still active on Ruijie).
+        4. COMPLETED_VERIFIED: Telemetry confirms target MAC detached; local vault synchronized.
+        """
+        # Create unbind request
+        self.router.process(text="unbind", selected_id="dev_unbind")
+        self.router.process(text="VC-80GB-ABCD")
+        self.router.process(text="ya", selected_id="btn_confirm_unbind")
+
+        tickets = self.store.get_unbind_requests(self.phone)
+        self.assertEqual(len(tickets), 1)
+        req_id = tickets[0]["request_id"]
+        self.assertIn(tickets[0]["status"], ("UNBIND_REQUESTED", "PENDING_OPERATOR"))
+
+        # Local MAC must remain strictly bound!
+        self.assertEqual(self.store.get_voucher("VC-80GB-ABCD").bound_devices, ["00:1A:2B:3C:D4:E5"])
+
+        # Operator starts processing
+        proc = self.store.operator_start_processing_unbind(req_id, operator_id="OP-007", notes="Investigating AP")
+        self.assertEqual(proc["status"], "UNBIND_PROCESSING")
+        self.assertEqual(proc["operator_id"], "OP-007")
+
+        # Telemetry verification FAILS (Ruijie reports MAC still active)
+        ok_fail, msg_fail, rec_fail = self.store.operator_verify_and_complete_unbind(
+            req_id, operator_id="OP-007", ruijie_telemetry_macs=["00:1A:2B:3C:D4:E5"]
+        )
+        self.assertFalse(ok_fail)
+        self.assertEqual(rec_fail["status"], "PENDING_VERIFICATION")
+        # Local MAC is STILL untouched!
+        self.assertEqual(self.store.get_voucher("VC-80GB-ABCD").bound_devices, ["00:1A:2B:3C:D4:E5"])
+
+        # Telemetry verification SUCCEEDS (target MAC no longer present in Ruijie telemetry)
+        ok_succ, msg_succ, rec_succ = self.store.operator_verify_and_complete_unbind(
+            req_id, operator_id="OP-007", ruijie_telemetry_macs=[]
+        )
+        self.assertTrue(ok_succ)
+        self.assertEqual(rec_succ["status"], "COMPLETED_VERIFIED")
+        self.assertIsNotNone(rec_succ["verified_at"])
+        # Now local MAC is safely synchronized!
+        self.assertEqual(self.store.get_voucher("VC-80GB-ABCD").bound_devices, [])
+
+    def test_12_durable_cross_process_rate_limiter(self):
+        """Test durable SQLite rate limiter survives across independent router/worker instances."""
+        from app.services.customer_router import CustomerSessionRouter
+
+        other_phone = "628999888777"
+        router1 = CustomerSessionRouter(recipient=other_phone, store=self.store)
+        router1.process(text="unbind", selected_id="dev_unbind")
+
+        # 5 failed attempts from router 1
+        for i in range(5):
+            router1.process(text=f"VC-WRONG-{i}")
+
+        # Worker 2 creates separate router instance for same phone
+        router2 = CustomerSessionRouter(recipient=other_phone, store=self.store)
+        router2.process(text="unbind", selected_id="dev_unbind")
+        reply, phase, state = router2.process(text="VC-WRONG-ANOTHER")
+        self.assertEqual(phase, "UNBIND_RATE_LIMITED_REPLY")
+        self.assertIn("PERCOBAAN KODE VOUCHER DIBATASI", reply)
+
+    def test_13_database_concurrency_lock(self):
+        """Test database-level optimistic concurrency lock with TTL for multi-worker safety."""
+        vcode = "VC-LOCK-TEST"
+
+        with self.store.acquire_voucher_concurrency_lock(vcode, lock_id="worker-A", ttl_seconds=2.0) as locked_a:
+            self.assertTrue(locked_a)
+
+            # Concurrent worker-B attempts to lock same voucher
+            with self.store.acquire_voucher_concurrency_lock(vcode, lock_id="worker-B", ttl_seconds=2.0) as locked_b:
+                self.assertFalse(locked_b)
+
+        # After worker-A releases, worker-C can acquire
+        with self.store.acquire_voucher_concurrency_lock(vcode, lock_id="worker-C", ttl_seconds=2.0) as locked_c:
+            self.assertTrue(locked_c)
+
+    def test_14_live_environment_forbids_demo_vouchers(self):
+        """Test live environment forbids dummy demo voucher codes and enforces Ruijie vouchers."""
+        from unittest.mock import MagicMock
+
+        # Mock settings to simulate LIVE mode
+        mock_cfg = MagicMock()
+        mock_cfg.api_co_id_mode = "LIVE"
+        mock_cfg.environment = "production"
+
+        with patch("app.core.config.get_settings", return_value=mock_cfg):
+            self.router.process(text="unbind", selected_id="dev_unbind")
+            reply, phase, state = self.router.process(text="VC-DEMO-FAKE")
+            self.assertEqual(phase, "UNBIND_DEMO_FORBIDDEN_REPLY")
+            self.assertIn("KODE DEMO TIDAK BERLAKU DI JARINGAN LIVE", reply)
 
 
 if __name__ == "__main__":
