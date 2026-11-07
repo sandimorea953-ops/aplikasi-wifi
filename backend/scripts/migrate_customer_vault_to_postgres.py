@@ -40,7 +40,11 @@ CREATE TABLE IF NOT EXISTS customer_orders (
     ruijie_profile_id VARCHAR(128),
     payment_status VARCHAR(32) NOT NULL,
     order_status VARCHAR(32) NOT NULL,
-    created_at VARCHAR(64) NOT NULL
+    created_at VARCHAR(64) NOT NULL,
+    payment_method VARCHAR(32),
+    va_number VARCHAR(64),
+    payment_reference VARCHAR(128),
+    payment_expired_at VARCHAR(64)
 );
 CREATE INDEX IF NOT EXISTS ix_orders_phone ON customer_orders (customer_phone, created_at DESC);
 
@@ -198,9 +202,9 @@ def run_migration(pg_url: str | None = None, dry_run: bool = False) -> dict:
         for r in rows:
             pg_conn.execute(
                 text("""
-                    INSERT INTO customer_orders (order_id, customer_phone, package_code, package_name, quota_mb, quota_bytes, duration_minutes, duration_seconds, price_idr, max_devices, speed_mbps, ruijie_profile_id, payment_status, order_status, created_at)
-                    VALUES (:order_id, :customer_phone, :package_code, :package_name, :quota_mb, :quota_bytes, :duration_minutes, :duration_seconds, :price_idr, :max_devices, :speed_mbps, :ruijie_profile_id, :payment_status, :order_status, :created_at)
-                    ON CONFLICT (order_id) DO UPDATE SET order_status = EXCLUDED.order_status, payment_status = EXCLUDED.payment_status
+                    INSERT INTO customer_orders (order_id, customer_phone, package_code, package_name, quota_mb, quota_bytes, duration_minutes, duration_seconds, price_idr, max_devices, speed_mbps, ruijie_profile_id, payment_status, order_status, created_at, payment_method, va_number, payment_reference, payment_expired_at)
+                    VALUES (:order_id, :customer_phone, :package_code, :package_name, :quota_mb, :quota_bytes, :duration_minutes, :duration_seconds, :price_idr, :max_devices, :speed_mbps, :ruijie_profile_id, :payment_status, :order_status, :created_at, :payment_method, :va_number, :payment_reference, :payment_expired_at)
+                    ON CONFLICT (order_id) DO UPDATE SET order_status = EXCLUDED.order_status, payment_status = EXCLUDED.payment_status, payment_method = EXCLUDED.payment_method, va_number = EXCLUDED.va_number, payment_reference = EXCLUDED.payment_reference, payment_expired_at = EXCLUDED.payment_expired_at
                 """),
                 dict(r),
             )

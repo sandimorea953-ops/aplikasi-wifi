@@ -1034,7 +1034,7 @@ class CustomerSessionRouter:
 
         if order.price_idr >= 10000:
             return (
-                f"🛒 *KONFIRMASI PESANAN VOUCHER*\n\n"
+                f"🛒 *KONFIRMASI PESANAN VOUCHER* (SIMULASI PEMBELIAN VOUCHER)\n\n"
                 f"• Order ID: *`{order.order_id}`*\n"
                 f"• Paket: *{quota_gb} GB / {dur}*\n"
                 f"• Batas HP: *{order.max_devices} Perangkat*\n"
@@ -1049,7 +1049,7 @@ class CustomerSessionRouter:
             )
         else:
             return (
-                f"🛒 *KONFIRMASI PESANAN VOUCHER*\n\n"
+                f"🛒 *KONFIRMASI PESANAN VOUCHER* (SIMULASI PEMBELIAN VOUCHER)\n\n"
                 f"• Order ID: *`{order.order_id}`*\n"
                 f"• Paket: *{quota_gb} GB / {dur}*\n"
                 f"• Batas HP: *{order.max_devices} Perangkat*\n"
