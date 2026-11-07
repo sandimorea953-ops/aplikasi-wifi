@@ -178,7 +178,15 @@ class CustomerDataStore:
 
                     order_status TEXT NOT NULL,
 
-                    created_at TEXT NOT NULL
+                    created_at TEXT NOT NULL,
+
+                    payment_method TEXT,
+
+                    va_number TEXT,
+
+                    payment_reference TEXT,
+
+                    payment_expired_at TEXT
 
                 );
 
@@ -339,17 +347,16 @@ class CustomerDataStore:
 
 
 
-            # Gracefully apply schema migration if table pre-existed without operator_id / verified_at
-
+            # Gracefully apply schema migration if table pre-existed
+            unbind_cols = {row["name"] for row in conn.execute("PRAGMA table_info(device_unbind_requests)").fetchall()}
             for col in ("operator_id", "verified_at"):
-
-                try:
-
+                if col not in unbind_cols:
                     conn.execute(f"ALTER TABLE device_unbind_requests ADD COLUMN {col} TEXT")
 
-                except sqlite3.OperationalError:
-
-                    pass
+            order_cols = {row["name"] for row in conn.execute("PRAGMA table_info(customer_orders)").fetchall()}
+            for col in ("payment_method", "va_number", "payment_reference", "payment_expired_at"):
+                if col not in order_cols:
+                    conn.execute(f"ALTER TABLE customer_orders ADD COLUMN {col} TEXT")
 
 
 
@@ -373,15 +380,25 @@ class CustomerDataStore:
 
                     price_idr, max_devices, speed_mbps, ruijie_profile_id,
 
-                    payment_status, order_status, created_at
+                    payment_status, order_status, created_at,
 
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    payment_method, va_number, payment_reference, payment_expired_at
+
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 
                 ON CONFLICT(order_id) DO UPDATE SET
 
                     payment_status=excluded.payment_status,
 
-                    order_status=excluded.order_status
+                    order_status=excluded.order_status,
+
+                    payment_method=coalesce(excluded.payment_method, customer_orders.payment_method),
+
+                    va_number=coalesce(excluded.va_number, customer_orders.va_number),
+
+                    payment_reference=coalesce(excluded.payment_reference, customer_orders.payment_reference),
+
+                    payment_expired_at=coalesce(excluded.payment_expired_at, customer_orders.payment_expired_at)
 
             """, (
 
@@ -396,6 +413,14 @@ class CustomerDataStore:
                 order.order_status.value if hasattr(order.order_status, "value") else str(order.order_status),
 
                 order.created_at.isoformat(),
+
+                order.payment_method,
+
+                order.va_number,
+
+                order.payment_reference,
+
+                order.payment_expired_at,
 
             ))
 
@@ -508,6 +533,14 @@ class CustomerDataStore:
             order_status=OrderStatus(row["order_status"]) if row["order_status"] in OrderStatus._value2member_map_ else OrderStatus.PENDING_PAYMENT,
 
             created_at=datetime.fromisoformat(row["created_at"]),
+
+            payment_method=row["payment_method"] if "payment_method" in row.keys() else None,
+
+            va_number=row["va_number"] if "va_number" in row.keys() else None,
+
+            payment_reference=row["payment_reference"] if "payment_reference" in row.keys() else None,
+
+            payment_expired_at=row["payment_expired_at"] if "payment_expired_at" in row.keys() else None,
 
         )
 

@@ -110,11 +110,18 @@ class Settings(BaseSettings):
     doku_checkout_client_id: SecretStr | None = None
     doku_checkout_secret_key: SecretStr | None = None
     doku_checkout_access_confirmed: bool = False
+    doku_checkout_enabled: bool = True
     doku_snap_client_id: SecretStr | None = None
     doku_snap_client_secret: SecretStr | None = None
     doku_snap_private_key: SecretStr | None = None
     doku_snap_merchant_id: SecretStr | None = None
     doku_snap_access_confirmed: bool = False
+    doku_snap_enabled: bool = False
+    doku_bri_va_enabled: bool = True
+    doku_bjb_va_enabled: bool = True
+    doku_paychat_enabled: bool = False
+    doku_sandbox_base_url: str = "https://api-sandbox.doku.com"
+    doku_notification_url: str | None = None
 
 
 @lru_cache

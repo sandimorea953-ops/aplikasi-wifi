@@ -48,6 +48,10 @@ class OrderSnapshot:
     payment_status: PaymentStatus = PaymentStatus.UNPAID
     order_status: OrderStatus = OrderStatus.DRAFT
     created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    payment_method: str | None = None
+    va_number: str | None = None
+    payment_reference: str | None = None
+    payment_expired_at: str | None = None
 
     @classmethod
     def from_package(cls, pkg: InternetPackage, customer_phone: str, order_id: str | None = None) -> "OrderSnapshot":
@@ -88,6 +92,39 @@ class OrderSnapshot:
             payment_status=payment_status or self.payment_status,
             order_status=order_status,
             created_at=self.created_at,
+            payment_method=self.payment_method,
+            va_number=self.va_number,
+            payment_reference=self.payment_reference,
+            payment_expired_at=self.payment_expired_at,
+        )
+
+    def with_payment(
+        self,
+        payment_method: str,
+        va_number: str | None = None,
+        payment_reference: str | None = None,
+        payment_expired_at: str | None = None,
+    ) -> "OrderSnapshot":
+        return OrderSnapshot(
+            order_id=self.order_id,
+            customer_phone=self.customer_phone,
+            package_code=self.package_code,
+            package_name=self.package_name,
+            quota_mb=self.quota_mb,
+            quota_bytes=self.quota_bytes,
+            duration_minutes=self.duration_minutes,
+            duration_seconds=self.duration_seconds,
+            price_idr=self.price_idr,
+            max_devices=self.max_devices,
+            speed_mbps=self.speed_mbps,
+            ruijie_profile_id=self.ruijie_profile_id,
+            payment_status=self.payment_status,
+            order_status=self.order_status,
+            created_at=self.created_at,
+            payment_method=payment_method,
+            va_number=va_number or self.va_number,
+            payment_reference=payment_reference or self.payment_reference,
+            payment_expired_at=payment_expired_at or self.payment_expired_at,
         )
 
 

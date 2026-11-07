@@ -37,6 +37,14 @@ from app.domain.order_snapshot import (
     FulfillmentMismatchError,
 )
 from app.domain.customer_store import get_customer_store, CustomerDataStore, UnbindTicketStatus
+from app.core.config import get_settings
+from app.integrations.doku import (
+    BriVirtualAccountAdapter,
+    BjbVirtualAccountAdapter,
+    CheckoutPaymentAdapter,
+    get_adapter_by_method,
+    get_eligible_payment_adapters,
+)
 
 logger = logging.getLogger("biconnect.customer_router")
 
@@ -236,6 +244,7 @@ class CustomerSessionRouter:
         self.max_outbound = max_outbound
         self.unlimited = unlimited
         self.store = store or get_customer_store()
+        self.settings = get_settings()
 
         # Strict Security Boundary (P0): In production, simulated payment bypass is FORCIBLY disabled.
         env = os.getenv("BICONNECT_ENVIRONMENT", "").lower() or os.getenv("ENVIRONMENT", "").lower()
@@ -383,7 +392,7 @@ class CustomerSessionRouter:
         return buttons_message(body=body, buttons=buttons)
 
     def get_buy_simulation_interactive(self) -> dict:
-        """P1: Staged Order Confirmation before payment request."""
+        """P1: Staged Order Confirmation with dynamic payment method eligibility."""
         order = self.current_order or (self.stage_package(self.last_selected_pkg) if self.last_selected_pkg else None)
         if not order:
             return buttons_message(
@@ -396,6 +405,7 @@ class CustomerSessionRouter:
         dur = f"{order.duration_minutes // 1440} Hari" if order.duration_minutes >= 1440 else f"{order.duration_minutes // 60} Jam"
         price_str = f"Rp{order.price_idr:,}".replace(",", ".")
         quota_gb = order.quota_mb // 1024
+
         body = (
             f"🛒 *Konfirmasi Pesanan Voucher*\n\n"
             f"• Order ID: *`{order.order_id}`*\n"
@@ -404,7 +414,7 @@ class CustomerSessionRouter:
             f"• Total Bayar: *{price_str}*\n"
             f"• Gateway: *DOKU Sandbox*\n"
             f"• Status: *Menunggu Pembayaran (UNPAID)*\n\n"
-            "Tekan Konfirmasi untuk menyelesaikan pembayaran simulasi DOKU Sandbox."
+            "Tekan Konfirmasi untuk menyelesaikan pembayaran."
         )
         buttons = [
             ("btn_confirm_pay", "Konfirmasi"),
@@ -413,8 +423,74 @@ class CustomerSessionRouter:
         ]
         return buttons_message(body=body, buttons=buttons)
 
+    def get_payment_methods_interactive(self) -> dict:
+        """P1: Payment method selection with dynamic eligibility based on order amount."""
+        order = self.current_order or (self.stage_package(self.last_selected_pkg) if self.last_selected_pkg else None)
+        if not order:
+            return self.get_buy_simulation_interactive()
+
+        dur = f"{order.duration_minutes // 1440} Hari" if order.duration_minutes >= 1440 else f"{order.duration_minutes // 60} Jam"
+        price_str = f"Rp{order.price_idr:,}".replace(",", ".")
+        quota_gb = order.quota_mb // 1024
+
+        if order.price_idr >= 10000:
+            body = (
+                f"💳 *PILIH METODE PEMBAYARAN*\n\n"
+                f"• Order ID: *`{order.order_id}`*\n"
+                f"• Paket: *{quota_gb} GB / {dur}*\n"
+                f"• Total Bayar: *{price_str}*\n\n"
+                "Silakan pilih metode pembayaran di bawah:"
+            )
+            buttons = [
+                ("btn_pay_qris", "Bayar via QRIS"),
+                ("btn_pay_briva", "Bayar BRI VA"),
+                ("btn_pay_bjbva", "Bayar BJB VA"),
+            ]
+        else:
+            body = (
+                f"💳 *PILIH METODE PEMBAYARAN*\n\n"
+                f"• Order ID: *`{order.order_id}`*\n"
+                f"• Paket: *{quota_gb} GB / {dur}*\n"
+                f"• Total Bayar: *{price_str}*\n\n"
+                "Metode yang tersedia: QRIS (Semua Bank & E-Wallet).\n"
+                "Catatan: Virtual Account memerlukan transaksi minimal Rp10.000."
+            )
+            buttons = [
+                ("btn_pay_qris", "Bayar via QRIS"),
+                ("btn_change_pkg", "Ubah Paket"),
+                ("btn_cancel", "Batalkan"),
+            ]
+        return buttons_message(body=body, buttons=buttons)
+
+    def get_payment_methods_text(self) -> str:
+        order = self.current_order or (self.stage_package(self.last_selected_pkg) if self.last_selected_pkg else None)
+        if not order:
+            return self.get_buy_simulation_text()
+        price_str = f"Rp{order.price_idr:,}".replace(",", ".")
+        quota_gb = order.quota_mb // 1024
+        if order.price_idr >= 10000:
+            return (
+                f"💳 *PILIH METODE PEMBAYARAN*\n\n"
+                f"• Order ID: *`{order.order_id}`*\n"
+                f"• Total Bayar: *{price_str}*\n\n"
+                "Pilih salah satu metode pembayaran:\n"
+                "1. *QRIS* (BCA, Mandiri, GoPay, OVO, ShopeePay, DANA)\n"
+                "2. *BRI Virtual Account* (BRIVA / BRImo)\n"
+                "3. *BJB Virtual Account* (bjb DIGI / ATM)\n\n"
+                "Ketik *1*, *2*, atau *3* untuk memilih."
+            )
+        else:
+            return (
+                f"💳 *PILIH METODE PEMBAYARAN*\n\n"
+                f"• Order ID: *`{order.order_id}`*\n"
+                f"• Total Bayar: *{price_str}*\n\n"
+                "Metode yang tersedia: *QRIS* (Semua Bank & E-Wallet).\n"
+                "_Catatan: Virtual Account memerlukan transaksi minimal Rp10.000._\n\n"
+                "Ketik *'1'* atau *'QRIS'* untuk melanjutkan pembayaran."
+            )
+
     def get_waiting_payment_interactive(self) -> dict:
-        """P1: Waiting Payment with QRIS Sandbox."""
+        """P1: Waiting Payment with QRIS or Virtual Account details."""
         order = self.current_order or (self.stage_package(self.last_selected_pkg) if self.last_selected_pkg else None)
         if not order:
             return buttons_message(
@@ -426,6 +502,72 @@ class CustomerSessionRouter:
             )
         price_str = f"Rp{order.price_idr:,}".replace(",", ".")
         quota_gb = order.quota_mb // 1024
+
+        # Channel-specific rendering: BRI Virtual Account
+        if order.payment_method == "BRI_VA" and order.va_number:
+            body = (
+                f"🏦 *PEMBAYARAN BRI VIRTUAL ACCOUNT*\n\n"
+                f"• Order ID: *`{order.order_id}`*\n"
+                f"• Paket: *{quota_gb} GB* ({order.package_name})\n"
+                f"• Total Tagihan: *{price_str}*\n"
+                f"• Bank: *Bank BRI (BRIVA)*\n"
+                f"• Nomor BRIVA: *`{order.va_number}`*\n"
+                f"• Atas Nama: *BiConnect Hotspot*\n"
+                f"• Batas Waktu: *s/d {order.payment_expired_at or '24 Jam'}*\n\n"
+                "*Petunjuk Pembayaran BRImo:*\n"
+                f"1. Buka aplikasi BRImo -> menu *BRIVA*.\n"
+                f"2. Masukkan nomor BRIVA *`{order.va_number}`*.\n"
+                f"3. Periksa nama & nominal pas *{price_str}*.\n"
+                "4. Konfirmasi PIN dan selesaikan transaksi.\n"
+                "5. Tekan tombol *Cek Status Bayar* di bawah."
+            )
+            if self.allow_simulated_payment:
+                buttons = [
+                    ("btn_simulate_pay", "Simulasi Lunas"),
+                    ("btn_check_payment", "Cek Status Bayar"),
+                    ("btn_change_method", "Ganti Metode"),
+                ]
+            else:
+                buttons = [
+                    ("btn_check_payment", "Cek Status Bayar"),
+                    ("btn_change_method", "Ganti Metode"),
+                    ("btn_cancel", "Batalkan"),
+                ]
+            return buttons_message(body=body, buttons=buttons)
+
+        # Channel-specific rendering: BJB Virtual Account
+        if order.payment_method == "BJB_VA" and order.va_number:
+            body = (
+                f"🏦 *PEMBAYARAN BJB VIRTUAL ACCOUNT*\n\n"
+                f"• Order ID: *`{order.order_id}`*\n"
+                f"• Paket: *{quota_gb} GB* ({order.package_name})\n"
+                f"• Total Tagihan: *{price_str}*\n"
+                f"• Bank: *Bank BJB (bjb VA)*\n"
+                f"• Nomor VA: *`{order.va_number}`*\n"
+                f"• Atas Nama: *BiConnect Hotspot*\n"
+                f"• Batas Waktu: *s/d {order.payment_expired_at or '24 Jam'}*\n\n"
+                "*Petunjuk Pembayaran bjb DIGI:*\n"
+                f"1. Buka aplikasi bjb DIGI -> *Virtual Account*.\n"
+                f"2. Masukkan nomor VA *`{order.va_number}`*.\n"
+                f"3. Periksa nama & nominal pas *{price_str}*.\n"
+                "4. Konfirmasi PIN dan selesaikan transaksi.\n"
+                "5. Tekan tombol *Cek Status Bayar* di bawah."
+            )
+            if self.allow_simulated_payment:
+                buttons = [
+                    ("btn_simulate_pay", "Simulasi Lunas"),
+                    ("btn_check_payment", "Cek Status Bayar"),
+                    ("btn_change_method", "Ganti Metode"),
+                ]
+            else:
+                buttons = [
+                    ("btn_check_payment", "Cek Status Bayar"),
+                    ("btn_change_method", "Ganti Metode"),
+                    ("btn_cancel", "Batalkan"),
+                ]
+            return buttons_message(body=body, buttons=buttons)
+
+        # Default QRIS Rendering
         body = (
             f"💳 *PEMBAYARAN QRIS SANDBOX*\n\n"
             f"• Order ID: *`{order.order_id}`*\n"
@@ -889,17 +1031,35 @@ class CustomerSessionRouter:
         dur = f"{order.duration_minutes // 1440} Hari" if order.duration_minutes >= 1440 else f"{order.duration_minutes // 60} Jam"
         price_str = f"Rp{order.price_idr:,}".replace(",", ".")
         quota_gb = order.quota_mb // 1024
-        return (
-            f"🛒 *KONFIRMASI PESANAN VOUCHER* (SIMULASI PEMBELIAN VOUCHER)\n\n"
-            f"• Order ID: *`{order.order_id}`*\n"
-            f"• Paket: *{quota_gb} GB / {dur}*\n"
-            f"• Batas HP: *{order.max_devices} Perangkat*\n"
-            f"• Total Bayar: *{price_str}*\n"
-            f"• Status: *Menunggu Pembayaran (UNPAID)*\n\n"
-            "• Balas *'Bayar'* untuk simulasi pembayaran.\n"
-            "• Balas *'Ubah'* untuk memilih paket lain.\n"
-            "• Balas *'Batal'* untuk membatalkan."
-        )
+
+        if order.price_idr >= 10000:
+            return (
+                f"🛒 *KONFIRMASI PESANAN VOUCHER*\n\n"
+                f"• Order ID: *`{order.order_id}`*\n"
+                f"• Paket: *{quota_gb} GB / {dur}*\n"
+                f"• Batas HP: *{order.max_devices} Perangkat*\n"
+                f"• Total Bayar: *{price_str}*\n"
+                f"• Gateway: *DOKU Sandbox*\n\n"
+                "Pilihan Metode Pembayaran:\n"
+                "• Balas *'1'* atau *'QRIS'* untuk scan QRIS (Semua Bank & E-Wallet).\n"
+                "• Balas *'2'* atau *'BRI'* untuk BRI Virtual Account (BRIVA).\n"
+                "• Balas *'3'* atau *'BJB'* untuk BJB Virtual Account (bjb VA).\n"
+                "• Balas *'Ubah'* untuk memilih paket lain.\n"
+                "• Balas *'Batal'* untuk membatalkan."
+            )
+        else:
+            return (
+                f"🛒 *KONFIRMASI PESANAN VOUCHER*\n\n"
+                f"• Order ID: *`{order.order_id}`*\n"
+                f"• Paket: *{quota_gb} GB / {dur}*\n"
+                f"• Batas HP: *{order.max_devices} Perangkat*\n"
+                f"• Total Bayar: *{price_str}*\n"
+                f"• Gateway: *DOKU Sandbox (QRIS)*\n"
+                f"• Status: *Menunggu Pembayaran (UNPAID)*\n\n"
+                "• Balas *'Bayar'* untuk menyelesaikan pembayaran via QRIS.\n"
+                "• Balas *'Ubah'* untuk memilih paket lain.\n"
+                "• Balas *'Batal'* untuk membatalkan."
+            )
 
     def get_waiting_payment_text(self) -> str:
         order = self.current_order or (self.stage_package(self.last_selected_pkg) if self.last_selected_pkg else None)
@@ -910,6 +1070,43 @@ class CustomerSessionRouter:
             )
         price_str = f"Rp{order.price_idr:,}".replace(",", ".")
         quota_gb = order.quota_mb // 1024
+
+        if order.payment_method == "BRI_VA" and order.va_number:
+            return (
+                f"🏦 *MENUNGGU PEMBAYARAN BRI VIRTUAL ACCOUNT*\n\n"
+                f"• Order ID: *`{order.order_id}`*\n"
+                f"• Paket: *{quota_gb} GB* ({order.package_name})\n"
+                f"• Total Tagihan: *{price_str}*\n"
+                f"• Bank: *Bank BRI (BRIVA)*\n"
+                f"• Nomor BRIVA: *`{order.va_number}`*\n"
+                f"• Atas Nama: *BiConnect Hotspot*\n"
+                f"• Batas Waktu: *s/d {order.payment_expired_at or '24 Jam'}*\n\n"
+                "Petunjuk Pembayaran BRImo:\n"
+                f"1. Buka aplikasi BRImo -> menu BRIVA.\n"
+                f"2. Masukkan nomor BRIVA `{order.va_number}`.\n"
+                f"3. Konfirmasi pembayaran pas {price_str}.\n\n"
+                "Balas *'Cek'* untuk memeriksa status pembayaran.\n"
+                "Balas *'Ganti'* untuk mengganti metode pembayaran."
+            )
+
+        if order.payment_method == "BJB_VA" and order.va_number:
+            return (
+                f"🏦 *MENUNGGU PEMBAYARAN BJB VIRTUAL ACCOUNT*\n\n"
+                f"• Order ID: *`{order.order_id}`*\n"
+                f"• Paket: *{quota_gb} GB* ({order.package_name})\n"
+                f"• Total Tagihan: *{price_str}*\n"
+                f"• Bank: *Bank BJB (bjb VA)*\n"
+                f"• Nomor VA: *`{order.va_number}`*\n"
+                f"• Atas Nama: *BiConnect Hotspot*\n"
+                f"• Batas Waktu: *s/d {order.payment_expired_at or '24 Jam'}*\n\n"
+                "Petunjuk Pembayaran bjb DIGI:\n"
+                f"1. Buka aplikasi bjb DIGI -> Virtual Account.\n"
+                f"2. Masukkan nomor VA `{order.va_number}`.\n"
+                f"3. Konfirmasi pembayaran pas {price_str}.\n\n"
+                "Balas *'Cek'* untuk memeriksa status pembayaran.\n"
+                "Balas *'Ganti'* untuk mengganti metode pembayaran."
+            )
+
         if self.allow_simulated_payment:
             return (
                 f"💳 *MENUNGGU PEMBAYARAN QRIS SANDBOX*\n\n"
@@ -1398,12 +1595,67 @@ class CustomerSessionRouter:
                 self.last_interactive = self.get_detail_interactive(pkg)
                 return (self.get_detail_text(pkg), "DETAIL_REPLY", self.state)
 
-            # If requesting QRIS payment -> moves to WAITING_PAYMENT
-            if text in ("qris", "qris sandbox") or sel in ("btn_qris_pay", "btn_confirm_buy"):
-                self.state = "WAITING_PAYMENT"
+            # Payment Method Selection: BRI Virtual Account
+            if sel == "btn_pay_briva" or text in ("2", "bri", "briva", "bri va"):
+                if self.current_order and self.current_order.price_idr < 10000:
+                    self.last_interactive = self.get_buy_simulation_interactive()
+                    return (
+                        "⚠️ *BRI Virtual Account Memerlukan Transaksi Minimal Rp10.000*\n\n"
+                        f"Paket *{self.current_order.package_name}* seharga Rp{self.current_order.price_idr:,} "
+                        "hanya dapat dibayar melalui metode *QRIS* (tersedia semua e-wallet & mobile banking).".replace(",", "."),
+                        "PURCHASE_HINT_REPLY",
+                        self.state,
+                    )
                 if self.current_order:
-                    self.current_order = self.current_order.with_status(OrderStatus.WAITING_PAYMENT, PaymentStatus.WAITING_CONFIRMATION)
+                    adapter = BriVirtualAccountAdapter(self.settings)
+                    res = adapter.create_payment(self.current_order, self.recipient)
+                    self.current_order = self.current_order.with_payment(
+                        "BRI_VA",
+                        va_number=res.va_number,
+                        payment_reference=res.payment_reference,
+                        payment_expired_at=res.expired_at_iso,
+                    ).with_status(OrderStatus.WAITING_PAYMENT, PaymentStatus.WAITING_CONFIRMATION)
                     self.store.save_order(self.current_order)
+                self.state = "WAITING_PAYMENT"
+                self.last_interactive = self.get_waiting_payment_interactive()
+                return (self.get_waiting_payment_text(), "WAITING_PAYMENT_REPLY", self.state)
+
+            # Payment Method Selection: BJB Virtual Account
+            if sel == "btn_pay_bjbva" or text in ("3", "bjb", "bjbva", "bjb va"):
+                if self.current_order and self.current_order.price_idr < 10000:
+                    self.last_interactive = self.get_buy_simulation_interactive()
+                    return (
+                        "⚠️ *BJB Virtual Account Memerlukan Transaksi Minimal Rp10.000*\n\n"
+                        f"Paket *{self.current_order.package_name}* seharga Rp{self.current_order.price_idr:,} "
+                        "hanya dapat dibayar melalui metode *QRIS*.".replace(",", "."),
+                        "PURCHASE_HINT_REPLY",
+                        self.state,
+                    )
+                if self.current_order:
+                    adapter = BjbVirtualAccountAdapter(self.settings)
+                    res = adapter.create_payment(self.current_order, self.recipient)
+                    self.current_order = self.current_order.with_payment(
+                        "BJB_VA",
+                        va_number=res.va_number,
+                        payment_reference=res.payment_reference,
+                        payment_expired_at=res.expired_at_iso,
+                    ).with_status(OrderStatus.WAITING_PAYMENT, PaymentStatus.WAITING_CONFIRMATION)
+                    self.store.save_order(self.current_order)
+                self.state = "WAITING_PAYMENT"
+                self.last_interactive = self.get_waiting_payment_interactive()
+                return (self.get_waiting_payment_text(), "WAITING_PAYMENT_REPLY", self.state)
+
+            # Payment Method Selection: QRIS / Checkout
+            if sel in ("btn_pay_qris", "btn_qris_pay", "btn_confirm_buy") or text in ("1", "qris", "qris sandbox"):
+                if self.current_order:
+                    adapter = CheckoutPaymentAdapter(self.settings)
+                    res = adapter.create_payment(self.current_order, self.recipient)
+                    self.current_order = self.current_order.with_payment(
+                        "QRIS",
+                        payment_reference=res.payment_reference,
+                    ).with_status(OrderStatus.WAITING_PAYMENT, PaymentStatus.WAITING_CONFIRMATION)
+                    self.store.save_order(self.current_order)
+                self.state = "WAITING_PAYMENT"
                 self.last_interactive = self.get_waiting_payment_interactive()
                 return (self.get_waiting_payment_text(), "WAITING_PAYMENT_REPLY", self.state)
 
@@ -1417,6 +1669,8 @@ class CustomerSessionRouter:
             if text in ("bayar", "lunas", "konfirmasi", "confirm", "1", "ya", "ok") or sel in ("btn_confirm_pay", "confirm"):
                 self.state = "WAITING_PAYMENT"
                 if self.current_order:
+                    if not self.current_order.payment_method:
+                        self.current_order = self.current_order.with_payment("QRIS")
                     self.current_order = self.current_order.with_status(OrderStatus.WAITING_PAYMENT, PaymentStatus.WAITING_CONFIRMATION)
                     self.store.save_order(self.current_order)
                 self.last_interactive = self.get_waiting_payment_interactive()
@@ -1446,6 +1700,12 @@ class CustomerSessionRouter:
                 self.last_interactive = self.get_detail_interactive(pkg)
                 return (self.get_detail_text(pkg), "DETAIL_REPLY", self.state)
 
+            # Change payment method
+            if sel == "btn_change_method" or text in ("ganti metode", "ubah metode", "ganti", "metode"):
+                self.state = "PURCHASE"
+                self.last_interactive = self.get_payment_methods_interactive()
+                return (self.get_payment_methods_text(), "PURCHASE_REPLY", self.state)
+
             # Check if order was authorized in vault by external payment callback (e.g. DOKU callback)
             db_order = self.store.get_order(self.current_order.order_id) if self.current_order else None
             if db_order and db_order.payment_status in (PaymentStatus.PAID, PaymentStatus.SIMULATED_PAID):
@@ -1462,9 +1722,16 @@ class CustomerSessionRouter:
 
             if text in ("cek", "cek status") or sel in ("btn_check_payment", "btn_simulate_pay", "btn_confirm_pay") or text in ("bayar", "lunas"):
                 self.last_interactive = self.get_waiting_payment_interactive()
+                if self.current_order and self.current_order.payment_method == "BRI_VA":
+                    status_hint = "Pembayaran via BRI Virtual Account belum terdeteksi. Silakan selesaikan transfer BRImo / ATM BRI."
+                elif self.current_order and self.current_order.payment_method == "BJB_VA":
+                    status_hint = "Pembayaran via BJB Virtual Account belum terdeteksi. Silakan selesaikan transfer bjb DIGI / ATM BJB."
+                else:
+                    status_hint = "Pembayaran belum terdeteksi oleh sistem pembayaran. Silakan selesaikan scan QRIS."
+
                 return (
-                    "⏳ *Status: MENUNGGU PEMBAYARAN*\n\n"
-                    "Pembayaran belum terdeteksi oleh sistem pembayaran. Silakan selesaikan scan QRIS.\n"
+                    f"⏳ *Status: MENUNGGU PEMBAYARAN*\n\n"
+                    f"{status_hint}\n"
                     "Sistem akan secara otomatis menerbitkan voucher setelah konfirmasi resmi diterima.",
                     "WAITING_PAYMENT_REPLY",
                     self.state,

@@ -52,6 +52,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     doku = FastAPI(title="BiConnect DOKU local simulator and Sandbox foundations", version="0.1.0")
     doku.state = application.state
     doku.include_router(doku_router)
+    from app.api.doku_webhook import router as doku_webhook_router
+    doku.include_router(doku_webhook_router)
+    application.include_router(doku_webhook_router)
     application.mount("/doku", doku)
     ruijie = FastAPI(title="BiConnect Ruijie mock vouchers - no active hotspot access", version="0.1.0")
     ruijie.state = application.state
