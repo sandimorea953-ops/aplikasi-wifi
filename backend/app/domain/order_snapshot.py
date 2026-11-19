@@ -7,9 +7,17 @@ Enforces:
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
+import secrets
+import string
 import uuid
 
 from app.domain.packages import InternetPackage, get_package_by_code
+
+
+def generate_secure_hotspot_password(length: int = 6) -> str:
+    """Generate 6-character lowercase a-z and digits 0-9 using cryptographically secure RNG."""
+    alphabet = string.ascii_lowercase + string.digits
+    return "".join(secrets.choice(alphabet) for _ in range(length))
 
 
 class OrderStatus(str, Enum):
@@ -18,6 +26,13 @@ class OrderStatus(str, Enum):
     WAITING_PAYMENT = "WAITING_PAYMENT"
     PAID = "PAID"
     FULFILLED = "FULFILLED"
+    PAID_AWAITING_STOCK = "PAID_AWAITING_STOCK"
+    REFUND_REQUESTED = "REFUND_REQUESTED"
+    REFUND_PENDING = "REFUND_PENDING"
+    REFUND_PROOF_SUBMITTED = "REFUND_PROOF_SUBMITTED"
+    REFUND_VERIFIED = "REFUND_VERIFIED"
+    REFUNDED = "REFUNDED"
+    REFUND_FAILED = "REFUND_FAILED"
     CANCELLED = "CANCELLED"
     FULFILLMENT_MISMATCH = "FULFILLMENT_MISMATCH"
 
@@ -27,6 +42,12 @@ class PaymentStatus(str, Enum):
     WAITING_CONFIRMATION = "WAITING_CONFIRMATION"
     SIMULATED_PAID = "SIMULATED_PAID"
     PAID = "PAID"
+    REFUND_REQUESTED = "REFUND_REQUESTED"
+    REFUND_PENDING = "REFUND_PENDING"
+    REFUND_PROOF_SUBMITTED = "REFUND_PROOF_SUBMITTED"
+    REFUND_VERIFIED = "REFUND_VERIFIED"
+    REFUNDED = "REFUNDED"
+    REFUND_FAILED = "REFUND_FAILED"
     FAILED = "FAILED"
     EXPIRED = "EXPIRED"
 
@@ -52,6 +73,7 @@ class OrderSnapshot:
     va_number: str | None = None
     payment_reference: str | None = None
     payment_expired_at: str | None = None
+    payment_url: str | None = None
 
     @classmethod
     def from_package(cls, pkg: InternetPackage, customer_phone: str, order_id: str | None = None) -> "OrderSnapshot":
@@ -96,6 +118,7 @@ class OrderSnapshot:
             va_number=self.va_number,
             payment_reference=self.payment_reference,
             payment_expired_at=self.payment_expired_at,
+            payment_url=self.payment_url,
         )
 
     def with_payment(
@@ -104,6 +127,7 @@ class OrderSnapshot:
         va_number: str | None = None,
         payment_reference: str | None = None,
         payment_expired_at: str | None = None,
+        payment_url: str | None = None,
     ) -> "OrderSnapshot":
         return OrderSnapshot(
             order_id=self.order_id,
@@ -125,6 +149,7 @@ class OrderSnapshot:
             va_number=va_number or self.va_number,
             payment_reference=payment_reference or self.payment_reference,
             payment_expired_at=payment_expired_at or self.payment_expired_at,
+            payment_url=payment_url or self.payment_url,
         )
 
 
@@ -142,14 +167,27 @@ class VoucherSnapshot:
     bound_devices: list[str] = field(default_factory=list)
     status: str = "ACTIVE"
     created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    hotspot_password: str = ""
 
     @classmethod
-    def from_order(cls, order: OrderSnapshot, voucher_code: str | None = None) -> "VoucherSnapshot":
+    def from_order(
+        cls,
+        order: OrderSnapshot,
+        voucher_code: str | None = None,
+        hotspot_password: str | None = None,
+        bound_devices: list[str] | None = None,
+        quota_remaining_mb: int | None = None,
+    ) -> "VoucherSnapshot":
         quota_gb = order.quota_mb // 1024
         vcode = voucher_code or f"VC-{quota_gb}GB-{uuid.uuid4().hex[:4].upper()}"
+        pw = hotspot_password or generate_secure_hotspot_password(6)
         from datetime import timedelta
-        exp_dt = datetime.now(timezone.utc) + timedelta(minutes=order.duration_minutes)
+        # WIB is UTC+7
+        wib_tz = timezone(timedelta(hours=7))
+        exp_dt = datetime.now(wib_tz) + timedelta(minutes=order.duration_minutes)
         exp_str = exp_dt.strftime("%d-%m-%Y %H:%M WIB")
+        rem_mb = quota_remaining_mb if quota_remaining_mb is not None else order.quota_mb
+        devices = list(bound_devices) if bound_devices is not None else []
         return cls(
             code=vcode,
             package_code=order.package_code,
@@ -159,9 +197,10 @@ class VoucherSnapshot:
             duration_seconds=order.duration_seconds,
             max_devices=order.max_devices,
             expires_at_iso=exp_str,
-            quota_remaining_mb=int(order.quota_mb * 0.95),
-            bound_devices=[f"00:1A:2B:3C:{uuid.uuid4().hex[:2].upper()}:{uuid.uuid4().hex[:2].upper()}"],
+            quota_remaining_mb=rem_mb,
+            bound_devices=devices,
             status="ACTIVE",
+            hotspot_password=pw,
         )
 
     def __getitem__(self, item: str):

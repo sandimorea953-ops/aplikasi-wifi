@@ -14,7 +14,7 @@ Ruijie Cloud Open API provides centralized cloud management for Reyee and Ruijie
 - **Authentication Method:** OAuth 2.0 Client Credentials Flow (`POST /service/api/oauth20/client/access_token`)
 - **Official Specification:** Ruijie Cloud API Reference Manual V2.0.3
 - **Official Support Reference:** Ticket `CS261024-0020` (Technical Support Engineer Kyrie)
-- **Current Operational Status:** `RUIJIE_BLOCKED_ACCOUNT_OWNERSHIP` (Live Open API blocked by vendor Code 5 due to cross-account tenant isolation; Path A Local Encrypted Inventory 100% active).
+- **Current Operational Status:** `RUIJIE_BLOCKED_ROOT_CAUSE_UNCONFIRMED` (Live Open API blocked by vendor Code 5; account ownership mismatch is an unconfirmed vendor hypothesis; Path A Local Encrypted Inventory maintained).
 
 ---
 
@@ -31,7 +31,7 @@ Accept: application/json
 
 {
   "appid": "open...",
-  "secret": "731a..."
+  "secret": "***REDACTED***"
 }
 ```
 

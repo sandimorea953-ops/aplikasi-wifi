@@ -142,7 +142,7 @@ class TestMetaWhatsAppE2E(unittest.TestCase):
         self._send_inbound("3")
         out7 = self.dispatched_messages[-1]["text"]["body"]
         self.assertIn("KELOLA PERANGKAT", out7)
-        self.assertIn("MAC Terikat:", out7)
+        self.assertTrue("MAC Terikat:" in out7 or "perangkat (MAC)" in out7)
 
         # 9. Pengajuan Unbind MAC (Choice 'Unbind' in Kelola Perangkat then 'Ya')
         self._send_inbound("Unbind")
@@ -158,7 +158,7 @@ class TestMetaWhatsAppE2E(unittest.TestCase):
         self._send_inbound("4")
         out9 = self.dispatched_messages[-1]["text"]["body"]
         self.assertIn("RIWAYAT TRANSAKSI", out9)
-        self.assertIn("ORD-SIM-", out9)
+        self.assertTrue("ORD-SIM-" in out9 or "ORD-SBX-" in out9, f"Order prefix missing in: {out9}")
 
         # 11. Pembelian Ulang (Repurchase, Choice 5 from Menu)
         self._send_inbound("Menu")

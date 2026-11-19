@@ -10,7 +10,7 @@ Per the Executive Directive, external blockers do **NOT** pause independent offl
 | Blocker ID | Domain | Severity | Current Status | Impact | Required External Remediation |
 |---|---|---|---|---|---|
 | **BLK-01** | Meta WhatsApp Business API | **HIGH** | `BLOCKED_EXTERNAL` | Live WhatsApp outbound messages rejected (`Error 131031: Business Account Locked`). Inbound webhooks still accepted. | Operator must submit appeal / review via Meta Business Suite > Account Quality. |
-| **BLK-02** | Ruijie Cloud Open API | **MEDIUM** | `RUIJIE_BLOCKED_ACCOUNT_OWNERSHIP` | OAuth Code 5 on live token exchange due to cross-account tenant isolation. Zero customer impact: Path A (pre-provisioned encrypted inventory) 100% active. | Account A / Account B project sharing and Open API application scope binding in Ruijie Cloud Console. |
+| **BLK-02** | Ruijie Cloud Open API | **MEDIUM** | `RUIJIE_BLOCKED_ROOT_CAUSE_UNCONFIRMED` | OAuth Code 5 on live token exchange. Account ownership mismatch is an unconfirmed vendor hypothesis. Zero customer impact: Path A (pre-provisioned encrypted inventory) maintained. | Ruijie Support verification under Ticket CS261024-0020 or operator account/scope binding in Ruijie Cloud Console. |
 | **BLK-03** | Payment Gateway (DOKU / Midtrans) | **MEDIUM** | `SANDBOX_VERIFIED` | Production merchant approval & personal bank QRIS settlement pending live activation. | Operator merchant onboarding completion for live QRIS production keys. |
 | **BLK-04** | Historical API Key Exposure | **LOW** | `MITIGATED_PENDING_ROTATION` | Historical `apicoid_live_...` key in git history. Mitigated by `MOCK` mode and webhook deactivation. | Key rotation playbook prepared for execution at final public go-live. |
 
@@ -47,32 +47,30 @@ Per the Executive Directive, external blockers do **NOT** pause independent offl
 
 ---
 
-### BLK-02: Ruijie Cloud API OAuth Code 5 (Account Ownership & Tenant Isolation)
+### BLK-02: Ruijie Cloud API OAuth Code 5 (Root Cause Unconfirmed)
 - **Account & Hardware Details:**
   - Gateway: `EG310GH-P-E` running ReyeeOS `2.430.1.2128`.
   - Group ID: `8141116` (`BiConnect`).
   - Region: `Asia/Jakarta` (CS Ticket: `CS261024-0020`).
   - Endpoint: `https://cloud-as.ruijienetworks.com/service/api/oauth20/client/access_token`.
   - Vendor Error: `Code 5: 'You do not have permission to perform this operation.'`
-  - Verified Root Cause: `RUIJIE_BLOCKED_ACCOUNT_OWNERSHIP` / `RUIJIE_BLOCKED_PROVIDER_AUTHORIZATION`.
-  - Official Support Statement (Kyrie CS261024-0020): *"Open API credentials applied for by Account A can only access cloud devices belonging to Account A."*
-- **Empirical Diagnostics Completed (M16):**
-  - Protocol & wire schema 100% compliant with V2.0.3 manual (`POST`, `application/json`, `{"appid", "secret"}`).
-  - Confirmed tokenless query: no `?token=` parameter needed.
-  - Probed across all regional clusters (`cloud-as`, `cloud`, `cloud-eu`); all return identical Code 5.
-  - Verified credentials in `.private/ruijie_api.env` are clean UTF-8 hex with zero formatting defects.
-- **Safety Containment & Zero Commercial Impact:**
+  - Blocker Status: `RUIJIE_BLOCKED_ROOT_CAUSE_UNCONFIRMED`.
+  - Support Interaction (Ticket CS261024-0020, Kyrie): Ruijie support confirmed no token parameter is required and stated: *"Open API credentials applied for by Account A can only access cloud devices belonging to Account A."* However, whether an actual cross-account mismatch exists between Account A and Group 8141116 remains an unconfirmed hypothesis until Ruijie verifies the App ID and Secret on their backend registry.
+- **Diagnostics Completed (M16 & M16.1):**
+  - Wire schema 100% compliant with V2.0.3 manual (`POST`, `application/json`, `{"appid", "secret"}`).
+  - Tokenless query verified: no `?token=` parameter needed.
+  - Regional hosts (`cloud-as`, `cloud`, `cloud-eu`) all return identical Code 5.
+  - Credentials in `.private/ruijie_api.env` verified clean UTF-8 with zero formatting defects.
+- **Safety Containment & Decoupled Operation:**
   - `BICONNECT_RUIJIE_MODE=mock`.
   - `BICONNECT_RUIJIE_PRODUCTION_ENABLED=false`.
   - `BICONNECT_STOP_SALE_ENABLED=true`.
-  - Path A (pre-provisioned AES-256-GCM encrypted local voucher inventory in `customer_vault.sqlite`) is 100% active and autonomous.
-  - Customer voucher sales, payments, and WhatsApp deliveries operate without external Ruijie API dependency.
-- **Operator Remediation Steps (Ruijie Cloud Web Console):**
-  1. Login to Ruijie Cloud Console (`https://cloud.ruijienetworks.com`).
-  2. Determine account ownership: Account A (owns App ID `open...`) vs Account B (owns Network Group `8141116`).
-  3. In Account B, share Network Group `8141116` with Account A with Administrator role.
-  4. In Account A (`System Settings` -> `Open API` -> `Application Management`), edit App ID `open...`, check Network Group `8141116` in Associated Projects, and enable Voucher & Device Read scopes.
-  5. Run read-only verification on VPS: `sudo -u biconnect /opt/biconnect/venv/bin/python3 /opt/biconnect/current/backend/scripts/audit_ruijie_live_stock.py`.
+  - Path A (pre-provisioned AES-256-GCM encrypted local voucher inventory in `customer_vault.sqlite`) preserved as independent fulfillment path.
+  - Path B (Ruijie Open API) preserved in codebase and configuration, awaiting vendor resolution.
+- **Operator Remediation Steps:**
+  1. Follow up with Ruijie Support Kyrie under Ticket `CS261024-0020` to verify App ID activation and tenant association.
+  2. Inspect Ruijie Cloud Console (`https://cloud.ruijienetworks.com`) to check whether Group `8141116` is associated with the Open API App ID.
+  3. Run VPS read-only verification: `sudo -u biconnect /opt/biconnect/venv/bin/python3 /opt/biconnect/current/backend/scripts/audit_ruijie_live_stock.py`.
 
 ---
 

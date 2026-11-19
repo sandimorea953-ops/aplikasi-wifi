@@ -1,6 +1,6 @@
 # BICONNECT M16 — RUIJIE OPEN API AUTHENTICATION ROOT CAUSE RESOLUTION REPORT
 
-**Status Classification:** `RUIJIE_BLOCKED_ACCOUNT_OWNERSHIP`  
+**Status Classification:** `RUIJIE_BLOCKED_ROOT_CAUSE_UNCONFIRMED`  
 **Secondary Classification:** `RUIJIE_BLOCKED_PROVIDER_AUTHORIZATION`  
 **Active Production Baseline:** `v2026.11.19-m15.5-20261119T040306Z-f8fb279e88`  
 **Hardware & Network Target:** Ruijie Reyee `EG310GH-P-E` (ReyeeOS `2.430.1.2128`), Network Group `8141116` (`BiConnect`), Region `Asia/Jakarta`  
@@ -9,7 +9,7 @@
 
 ---
 
-## 1. Executive Summary & Definitive Root Cause Finding
+## 1. Executive Summary & Root Cause Analysis
 
 During milestone M16, an exhaustive source-to-wire investigation and empirical diagnostic probe were conducted to resolve the root cause of **Ruijie OAuth Error Code 5**:
 ```json
@@ -24,15 +24,13 @@ returned by the Ruijie Cloud Open API OAuth 2.0 token endpoint:
 ### Definitive Conclusion:
 The local BiConnect implementation of the Ruijie Open API client is **100% compliant with the official Ruijie Cloud Open API Reference Manual V2.0.3**. Error Code 5 is **NOT caused by local code, endpoint path, HTTP method, JSON serialization, headers, regional domain, or credential string loading defects**.
 
-The root cause is definitively **ACCOUNT OWNERSHIP AND TENANT ISOLATION MISMATCH** (`RUIJIE_BLOCKED_ACCOUNT_OWNERSHIP`), as authoritatively confirmed by Ruijie Technical Support Engineer Kyrie:
+Regarding the server-side cause:
+Ruijie Technical Support Engineer Kyrie explained the platform's account-binding rule under Ticket `CS261024-0020`:
 > *"Open API credentials applied for by Account A can only access cloud devices belonging to Account A."*
 
-Specifically:
-1. The Open API application credentials (`APP_ID` & `SECRET`) were provisioned under **Account A** (the initial applicant account, associated with the Satuan Brimob Polda Riau administrative context).
-2. The deployed hardware and hotspot network group **`8141116` (`BiConnect`)** were created under, or currently belong to, a different Ruijie Cloud account (**Account B**), or have not been explicitly delegated and bound to the Open API application within the Ruijie Cloud Developer Console.
-3. Ruijie's OAuth API Gateway returns `code: 5` as a generic permission denial whenever an App ID has no authorized networks/devices bound to its tenant account.
+While a cross-account tenant isolation mismatch between the applicant account (Satuan Brimob Polda Riau context) and Network Group `8141116` (`BiConnect`) is a strong explanatory hypothesis, it remains an **UNCONFIRMED ROOT CAUSE** (`RUIJIE_BLOCKED_ROOT_CAUSE_UNCONFIRMED`) until Ruijie Support or the operator verifies the actual tenant registry binding in the Ruijie Cloud backend.
 
-**Commercial Voucher Impact:** **ZERO.** BiConnect's primary commercial voucher pipeline (**Path A: Pre-Provisioned Encrypted Ruijie Local Voucher Inventory**) is fully decoupled from Ruijie Cloud real-time Open API availability. Voucher sales, payments, and customer delivery operate with 100% autonomy from the VPS local vault.
+**Commercial Voucher Impact:** Both Path A (pre-provisioned local encrypted inventory) and Path B (Ruijie Open API integration) are preserved. Path A operates independently from Ruijie Cloud real-time Open API availability. Commercial voucher go-live requires verified payment, stock, and delivery.
 
 ---
 
@@ -63,7 +61,7 @@ To eliminate all speculation, 9 diagnostic categories were tested against Ruijie
 | **5** | **JSON Field Names** | Tested lowercase `{"appid", "secret"}` vs camelCase `{"appId", "secret"}` | Both return **HTTP 200 `{"code": 5, "msg": "You do not have permission to perform this operation."}`** | Lowercase matches V2.0.3 manual. Code 5 is independent of casing. |
 | **6** | **Regional Clusters** | Probed `cloud-as` (Asia), `cloud` (Global), `cloud-eu` (Europe) | All three regional clusters respond identically: **HTTP 200 `code: 5`** | Issue is account/application authorization, not geographic routing. |
 | **7** | **Dummy vs Real App ID** | Tested non-existent dummy App ID vs issued App ID with corrupted secret vs issued App ID with real secret | All return **HTTP 200 `code: 5`** | Ruijie Cloud API Gateway security layer returns generic `code: 5` for any unauthenticated or unauthorized client entity before internal service dispatch. |
-| **8** | **Credential Formatting** | Checked `.private/ruijie_api.env` and VPS `/etc/biconnect/biconnect.env` | App ID length: 16 chars (`open...`), Secret length: 32 chars (`731a...`), hex string, UTF-8 clean, no whitespace, no surrounding quotes | Credential loading in `Settings` is flawless. |
+| **8** | **Credential Formatting** | Checked `.private/ruijie_api.env` and VPS `/etc/biconnect/biconnect.env` | App ID length: 16 chars (`open...`), Secret length: 32 chars (`***REDACTED***`), hex string, UTF-8 clean, no whitespace, no surrounding quotes | Credential loading in `Settings` is flawless. |
 | **9** | **Account / Group Ownership** | Cross-referenced applicant context (Satuan Brimob Polda Riau) with target Network Group `8141116` (`BiConnect`) | **Kyrie confirmation:** *"Open API credentials applied for by Account A can only access cloud devices belonging to Account A."* | **CONFIRMED ROOT CAUSE:** Tenant ownership / project authorization mismatch. |
 
 ---
@@ -76,7 +74,7 @@ Ruijie Reyee Cloud enforces a hierarchical multi-tenant access control model:
 [Ruijie Cloud Identity Provider]
        │
        ├── Account A (Applicant: Satuan Brimob Polda Riau context)
-       │     └── Open API Application (App ID: open..., Secret: 731a...)
+       │     └── Open API Application (App ID: open..., Secret: ***REDACTED***)
        │           │
        │           └── [Authorized Scope]: Devices owned directly by Account A
        │
@@ -187,4 +185,4 @@ If the operator confirms Account A owns Group `8141116` but `code: 5` persists, 
 
 | Milestone | Target Category | Final Verified Status | Evidence Baseline |
 | :--- | :--- | :--- | :--- |
-| **M16** | **Ruijie Open API Authentication** | **`RUIJIE_BLOCKED_ACCOUNT_OWNERSHIP`** | Official Ticket CS261024-0020 (Kyrie statement), 9-point empirical probe matrix, V2.0.3 contract audit, 126 backend Ruijie unit tests PASS. |
+| **M16** | **Ruijie Open API Authentication** | **`RUIJIE_BLOCKED_ROOT_CAUSE_UNCONFIRMED`** | Official Ticket CS261024-0020 (Kyrie statement: tokenless verified, account ownership rule explained as hypothesis), 9-point empirical probe matrix, V2.0.3 contract audit, 126 backend Ruijie unit tests PASS. |

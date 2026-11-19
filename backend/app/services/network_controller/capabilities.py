@@ -14,7 +14,7 @@ CAPABILITY_MATRIX: List[CapabilityItem] = [
         component="RUIJIE_OPEN_API",
         capability="OAuth 2.0 Access Token Acquisition",
         status="BLOCKED_EXTERNAL",
-        details="Endpoint /service/api/oauth20/client/access_token blocked by vendor code 5 (RUIJIE_BLOCKED_ACCOUNT_OWNERSHIP / VENDOR_CODE_5_CAUSE_UNVERIFIED; ticket CS261024-0020 confirmation: Open API App ID is account-bound to applicant Account A, while Network Group 8141116 belongs to Account B or lacks Open API project authorization).",
+        details="Endpoint /service/api/oauth20/client/access_token blocked by vendor code 5 (RUIJIE_BLOCKED_ROOT_CAUSE_UNCONFIRMED; ticket CS261024-0020 confirmation: tokenless request verified; account ownership mismatch remains an unconfirmed vendor hypothesis awaiting Ruijie support verification).",
     ),
     CapabilityItem(
         component="RUIJIE_OPEN_API",

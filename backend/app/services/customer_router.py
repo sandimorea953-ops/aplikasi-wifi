@@ -1580,6 +1580,26 @@ class CustomerSessionRouter:
             self.last_interactive = self.get_waiting_payment_interactive()
             return (self.get_waiting_payment_text(), "WAITING_PAYMENT_REPLY", self.state)
 
+        # Pre-checkout stock check: ensure stock is available before initiating payment
+        is_inventory_bound = (
+            getattr(self.settings, "use_voucher_inventory", False)
+            or order.order_id.startswith("ORD-PRD")
+            or getattr(self.settings, "ruijie_mode", "mock").lower() != "mock"
+            or getattr(self.settings, "environment", "development").lower() == "production"
+            or getattr(order, "force_inventory", False)
+        )
+        if is_inventory_bound:
+            avail = self.store.get_available_inventory_count(order.package_code)
+            if avail <= 0:
+                logger.warning(f"CHECKOUT_BLOCKED_OUT_OF_STOCK: Package {order.package_code} has 0 available inventory.")
+                self.last_interactive = self.get_packages_interactive()
+                return (
+                    f"⚠️ Maaf, stok voucher untuk paket *{order.package_name}* sedang habis.\n\n"
+                    "Silakan pilih paket lain dari katalog atau hubungi customer service kami.",
+                    "OUT_OF_STOCK_REPLY",
+                    self.state,
+                )
+
         # Always advance state to WAITING_PAYMENT upon confirmation
         self.state = "WAITING_PAYMENT"
         method = order.payment_method or "QRIS"
