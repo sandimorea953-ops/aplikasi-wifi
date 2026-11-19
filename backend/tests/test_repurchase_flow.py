@@ -69,6 +69,59 @@ class RepurchaseFlowTestSuite(unittest.TestCase):
         self.assertEqual(state_cat, "CATALOG")
         self.assertEqual(phase_cat, "PACKAGES_REPLY")
 
+    def test_03_abandoning_flow_preserves_fulfilled_order_and_allows_repurchase(self):
+        """Regression test: Abandoning a subsequent purchase does not cancel a previously fulfilled order."""
+        # 1. Complete and fulfill first order
+        pkg_8jam = get_package_by_code("8JAM_2GB")
+        fulfilled_order = OrderSnapshot.from_package(pkg_8jam, self.phone, order_id="ORD-FIRST-FULFILLED").with_status(
+            OrderStatus.FULFILLED, PaymentStatus.PAID
+        )
+        self.store.save_order(fulfilled_order)
+
+        # 2. Customer navigates and selects package (enters PACKAGE_DETAIL / stages draft)
+        self.router.process(text="1", selected_id="menu_buy")
+        self.router.process(text="50GB", selected_id="pkg_14hari_50gb")
+        draft_order = self.router.current_order
+        self.assertIsNotNone(draft_order)
+        self.assertEqual(draft_order.package_code, "14HARI_50GB")
+
+        # 3. Customer decides to cancel/abandon draft and return to menu
+        reply_menu, phase_menu, state_menu = self.router.process(text="menu")
+        self.assertEqual(state_menu, "MENU")
+
+        # Draft order is cancelled
+        draft_in_store = self.store.get_order(draft_order.order_id)
+        self.assertEqual(draft_in_store.order_status, OrderStatus.CANCELLED)
+
+        # Fulfilled order remains 100% FULFILLED
+        prior_in_store = self.store.get_order("ORD-FIRST-FULFILLED")
+        self.assertEqual(prior_in_store.order_status, OrderStatus.FULFILLED)
+        self.assertEqual(prior_in_store.payment_status, PaymentStatus.PAID)
+
+        # 4. Repurchase menu recognizes the fulfilled order, NOT the cancelled draft
+        reply_rep, phase_rep, state_rep = self.router.process(text="beli lagi", selected_id="menu_repurchase")
+        self.assertEqual(state_rep, "REPURCHASE")
+        self.assertIn("2 GB", reply_rep)
+        self.assertIn("Rp6.000", reply_rep)
+
+    def test_04_asynchronous_order_fulfillment_is_not_overwritten_by_menu_navigation(self):
+        """Regression test: If an order was fulfilled in store via webhook while router state was DRAFT,
+        navigating back to menu does NOT cancel the fulfilled order."""
+        pkg_8jam = get_package_by_code("8JAM_2GB")
+        order = self.router.stage_package(pkg_8jam)
+
+        # Simulate webhook callback fulfilling the order in the database store
+        fulfilled = self.store.get_order(order.order_id).with_status(OrderStatus.FULFILLED, PaymentStatus.PAID)
+        self.store.save_order(fulfilled)
+
+        # Customer sends "menu"
+        self.router.process(text="menu")
+
+        # In store, status MUST remain FULFILLED, NOT CANCELLED
+        rechecked = self.store.get_order(order.order_id)
+        self.assertEqual(rechecked.order_status, OrderStatus.FULFILLED)
+        self.assertEqual(rechecked.payment_status, PaymentStatus.PAID)
+
 
 if __name__ == "__main__":
     unittest.main()

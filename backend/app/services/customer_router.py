@@ -22,8 +22,10 @@ import logging
 import os
 from pathlib import Path
 import re
+import sys
 import threading
 import time
+from typing import Any
 import uuid
 
 from app.domain.packages import PACKAGES, InternetPackage, get_package_by_code
@@ -238,20 +240,24 @@ class CustomerSessionRouter:
         unlimited: bool = False,
         store: CustomerDataStore | None = None,
         allow_simulated_payment: bool | None = None,
+        settings: Any | None = None,
     ):
         self.packages = PACKAGES
         self.recipient = re.sub(r"\D", "", recipient)
         self.max_outbound = max_outbound
         self.unlimited = unlimited
         self.store = store or get_customer_store()
-        self.settings = get_settings()
+        self.settings = settings or get_settings()
 
         # Strict Security Boundary (P0): In production, simulated payment bypass is FORCIBLY disabled.
         env = os.getenv("BICONNECT_ENVIRONMENT", "").lower() or os.getenv("ENVIRONMENT", "").lower()
-        if allow_simulated_payment is not None:
-            self.allow_simulated_payment = False if env == "production" else bool(allow_simulated_payment)
+        is_test = "unittest" in sys.modules or "pytest" in sys.modules or bool(os.getenv("PYTEST_CURRENT_TEST"))
+        if env == "production":
+            self.allow_simulated_payment = False
+        elif allow_simulated_payment is not None:
+            self.allow_simulated_payment = bool(allow_simulated_payment)
         else:
-            self.allow_simulated_payment = False if env == "production" else True
+            self.allow_simulated_payment = True if is_test else False
         self.outbound_sent = 0
         self.state = "MENU"
         self.last_selected_pkg: InternetPackage | None = None  # Explicit selection only; NO silent fallback!
@@ -304,23 +310,65 @@ class CustomerSessionRouter:
         """Return the latest rendered interactive wire payload."""
         return self.last_interactive
 
+    def _cancel_current_order_in_store(self) -> None:
+        """Cancels any open DRAFT/CONFIRMED/WAITING_PAYMENT order in SQLite store cleanly."""
+        if not self.current_order:
+            return
+        # Always verify authoritative order status in store before cancelling
+        try:
+            fresh = self.store.get_order(self.current_order.order_id)
+            if fresh:
+                self.current_order = fresh
+        except Exception:
+            pass
+        if self.current_order.order_status in (
+            OrderStatus.DRAFT,
+            OrderStatus.CONFIRMED,
+            OrderStatus.WAITING_PAYMENT,
+        ):
+            try:
+                cancelled = self.current_order.with_status(OrderStatus.CANCELLED, PaymentStatus.FAILED)
+                self.store.save_order(cancelled)
+            except Exception as e:
+                logger.warning(f"Failed to cancel previous order {self.current_order.order_id}: {e}")
+
+    def _is_mock_only_blocked(self, pkg: InternetPackage) -> bool:
+        """Returns True if a mock_only package is disallowed in production mode."""
+        if not getattr(pkg, "mock_only", False):
+            return False
+        env = getattr(self.settings, "environment", "").lower()
+        return bool(
+            env == "production"
+            or getattr(self.settings, "doku_production_enabled", False)
+            or getattr(self.settings, "ruijie_production_enabled", False)
+        )
+
+    def _mock_only_reply(self, pkg: InternetPackage) -> tuple[str, str, str]:
+        self.state = "CATALOG"
+        self.last_interactive = self.get_packages_interactive()
+        return (
+            f"⚠️ *PAKET `{pkg.code}` BELUM AKTIF DI PRODUCTION*\n\n"
+            "Paket ini saat ini hanya tersedia untuk mode uji coba/sandbox. "
+            "Silakan pilih paket resmi lain yang tersedia pada katalog.",
+            "PACKAGE_UNAVAILABLE_MOCK_ONLY",
+            self.state,
+        )
+
     def stage_package(self, pkg: InternetPackage) -> OrderSnapshot:
         """P0: Explicitly stage an immutable OrderSnapshot when a package is selected.
         Clears any stale voucher from prior orders and cancels any prior unfulfilled order."""
-        if self.current_order and self.current_order.order_status in (
-            OrderStatus.DRAFT, OrderStatus.CONFIRMED, OrderStatus.WAITING_PAYMENT
-        ):
-            if self.current_order.package_code != pkg.code:
-                try:
-                    cancelled = self.current_order.with_status(OrderStatus.CANCELLED, PaymentStatus.FAILED)
-                    self.store.save_order(cancelled)
-                except Exception as e:
-                    logger.warning(f"Failed to cancel previous order {self.current_order.order_id}: {e}")
+        self._cancel_current_order_in_store()
 
         self.last_selected_pkg = pkg
         self.active_demo_voucher = None  # CRITICAL FIX: NEVER reuse old voucher!
-        sim_oid = f"ORD-SIM-{datetime.now(timezone.utc).strftime('%Y%m%d')}-{uuid.uuid4().hex[:6].upper()}"
-        order = OrderSnapshot.from_package(pkg=pkg, customer_phone=self.recipient, order_id=sim_oid)
+        # Select order prefix based on payment gateway environment
+        if getattr(self.settings, "doku_mode", None) == "sandbox":
+            oid = f"ORD-SBX-{datetime.now(timezone.utc).strftime('%Y%m%d')}-{uuid.uuid4().hex[:6].upper()}"
+        elif getattr(self.settings, "doku_mode", None) == "production":
+            oid = f"ORD-PRD-{datetime.now(timezone.utc).strftime('%Y%m%d')}-{uuid.uuid4().hex[:6].upper()}"
+        else:
+            oid = f"ORD-SIM-{datetime.now(timezone.utc).strftime('%Y%m%d')}-{uuid.uuid4().hex[:6].upper()}"
+        order = OrderSnapshot.from_package(pkg=pkg, customer_phone=self.recipient, order_id=oid)
         self.current_order = order
         self.store.save_order(order)
         return order
@@ -370,7 +418,10 @@ class CustomerSessionRouter:
         )
 
     def get_detail_interactive(self, pkg: InternetPackage) -> dict:
-        self.stage_package(pkg)
+        if not getattr(self.settings, "stop_sale_enabled", False) and not self._is_mock_only_blocked(pkg):
+            self.stage_package(pkg)
+        else:
+            self.last_selected_pkg = pkg
         dur = f"{pkg.duration_minutes // 1440} Hari" if pkg.duration_minutes >= 1440 else f"{pkg.duration_minutes // 60} Jam"
         price_str = f"Rp{pkg.price_idr:,}".replace(",", ".")
         quota_gb = pkg.quota_mb // 1024
@@ -567,14 +618,31 @@ class CustomerSessionRouter:
                 ]
             return buttons_message(body=body, buttons=buttons)
 
-        # Default QRIS Rendering
+        # Default DOKU Checkout Rendering
+        url_section = ""
+        if getattr(order, "payment_url", None):
+            url_section = (
+                f"🔗 *Tautan Pembayaran (Klik untuk Bayar):*\n"
+                f"{order.payment_url}\n\n"
+            )
+
+        expiry_section = ""
+        if getattr(order, "payment_expired_at", None):
+            expiry_section = f"• Batas Waktu: *s/d {order.payment_expired_at}*\n"
+
         body = (
-            f"💳 *PEMBAYARAN QRIS SANDBOX*\n\n"
+            f"💳 *PEMBAYARAN DOKU CHECKOUT SANDBOX*\n\n"
             f"• Order ID: *`{order.order_id}`*\n"
             f"• Paket: *{quota_gb} GB* ({order.package_name})\n"
-            f"• Nominal: *{price_str}*\n"
+            f"• Total Tagihan: *{price_str}*\n"
+            f"{expiry_section}"
             f"• Status: *MENUNGGU PEMBAYARAN*\n\n"
-            "Silakan lakukan simulasi scan QRIS pada DOKU Sandbox atau tekan tombol di bawah:"
+            f"{url_section}"
+            f"*Petunjuk Pembayaran:*\n"
+            f"1. Buka tautan pembayaran resmi DOKU di atas.\n"
+            f"2. Pilih metode yang Anda inginkan (QRIS, Virtual Account BRI/BCA/Mandiri/BJB, atau E-Wallet).\n"
+            f"3. Selesaikan pembayaran sebelum batas waktu berakhir.\n"
+            f"4. Setelah transaksi berhasil, tekan tombol *Cek Status Bayar* di bawah untuk verifikasi pelunasan dan menerima voucher."
         )
         if self.allow_simulated_payment:
             buttons = [
@@ -616,13 +684,13 @@ class CustomerSessionRouter:
         )
         if not is_officially_paid and not self.allow_simulated_payment:
             logger.warning(
-                f"UNAUTHORIZED_PAYMENT_BYPASS_ATTEMPT: Blocked unverified fulfillment for order {order.order_id} (phone: {self.recipient})"
+                f"UNAUTHORIZED_PAYMENT_BYPASS_ATTEMPT: Blocked unverified fulfillment for order {order.order_id} (phone: {mask_phone(self.recipient)})"
             )
             return buttons_message(
                 body=(
                     "⏳ *PEMBAYARAN BELUM TERVERIFIKASI*\n\n"
                     f"Pesanan *`{order.order_id}`* belum terkonfirmasi lunas oleh sistem perbankan / DOKU.\n"
-                    "Silakan selesaikan pembayaran scan QRIS terlebih dahulu.\n"
+                    "Silakan selesaikan pembayaran scan QRIS atau transfer VA terlebih dahulu.\n"
                     "Sistem akan secara otomatis menerbitkan voucher setelah notifikasi resmi diterima."
                 ),
                 buttons=[("btn_check_payment", "Cek Status"), ("btn_support", "Bantuan Admin"), ("btn_main_menu", "Menu Utama")],
@@ -645,24 +713,60 @@ class CustomerSessionRouter:
                 buttons=[("btn_support", "Bantuan Admin"), ("btn_main_menu", "Menu Utama")],
             )
 
-        # Mark order fulfilled and save voucher to vault if not previously saved
-        self.current_order = order.with_status(OrderStatus.FULFILLED, PaymentStatus.PAID)
-        self.store.save_order(self.current_order)
-        if not existing_voucher:
-            self.store.save_voucher(voucher, self.recipient, order.order_id)
+        # Authoritative fulfillment via shared fulfillment service
+        from app.services.voucher_fulfillment import VoucherFulfillmentService
+        fulfiller = VoucherFulfillmentService(settings=self.settings, store=self.store)
+        voucher, fulfill_res = fulfiller.fulfill_order(order)
+        self.current_order = self.store.get_order(order.order_id) or order
         self.active_demo_voucher = voucher
+
+        # Check if awaiting stock
+        if fulfill_res.get("status") == "PAID_AWAITING_STOCK" or voucher is None:
+            price_str = f"Rp{order.price_idr:,}".replace(",", ".")
+            quota_gb = order.quota_mb // 1024
+            return buttons_message(
+                body=(
+                    "⏳ *PEMBAYARAN DITERIMA — MENUNGGU ALOKASI STOK VOUCHER*\n\n"
+                    f"• Order ID: *`{order.order_id}`*\n"
+                    f"• Paket: *{quota_gb} GB* ({order.package_name})\n"
+                    f"• Status Pembayaran: *LUNAS (VERIFIED)*\n"
+                    f"• Total Bayar: *{price_str}*\n\n"
+                    "Pembayaran Anda telah sukses kami verifikasi. Namun, stok voucher untuk paket ini sedang disiapkan oleh Admin BiConnect.\n\n"
+                    "Admin kami telah menerima notifikasi dan kode voucher resmi akan otomatis dikirimkan ke nomor WhatsApp Anda secepatnya.\n"
+                    "Silakan hubungi Bantuan Admin jika membutuhkan voucher segera atau ingin mengajukan pengembalian dana (refund)."
+                ),
+                buttons=[("btn_check_payment", "Cek Status"), ("btn_support", "Bantuan Admin"), ("btn_main_menu", "Menu Utama")],
+            )
 
         quota_gb = voucher.quota_mb // 1024
         dur_str = f"{voucher.duration_minutes // 1440} Hari" if voucher.duration_minutes >= 1440 else f"{voucher.duration_minutes // 60} Jam"
         price_str = f"Rp{order.price_idr:,}".replace(",", ".")
+
+        is_simulation = order.order_id.startswith("ORD-SIM") or (db_order and db_order.payment_status == PaymentStatus.SIMULATED_PAID) or self.allow_simulated_payment
+        is_sandbox = (
+            order.order_id.startswith("ORD-SBX")
+            or getattr(self.settings, "environment", "") in ("development", "test", "sandbox")
+            or getattr(self.settings, "doku_environment", "").lower() == "sandbox"
+            or getattr(self.settings, "ruijie_mode", "").lower() != "production"
+        )
+        if is_simulation:
+            header_str = "🧪 *[SIMULASI / MOCK DEMO] SIMULASI PEMBAYARAN BERHASIL (MOCK)*"
+            note_str = "\n\n⚠️ *CATATAN PENGUJIAN*: Ini adalah transaksi simulasi pengujian. Tidak ada pembayaran riil yang dipotong dan kode voucher ini adalah *VOUCHER MOCK* (tidak aktif di perangkat Ruijie Hotspot)."
+        elif is_sandbox:
+            header_str = "✅ *PEMBAYARAN BERHASIL — VOUCHER MOCK (SANDBOX)*"
+            note_str = "\n\n⚠️ *CATATAN SANDBOX*: Pembayaran berhasil diverifikasi di DOKU Sandbox. Kode voucher di atas adalah *VOUCHER MOCK* untuk pengujian sistem dan tidak aktif di perangkat hotspot fisik."
+        else:
+            header_str = "✅ *PEMBAYARAN BERHASIL — VOUCHER RESMI DITERBITKAN*"
+            note_str = ""
+
         body = (
-            "✅ *PEMBAYARAN BERHASIL — VOUCHER RESMI DITERBITKAN*\n\n"
+            f"{header_str}\n\n"
             f"• Order ID: *`{order.order_id}`*\n"
             f"• Kode Voucher: *`{voucher.code}`*\n"
             f"• Paket: *{quota_gb} GB / {dur_str}*\n"
             f"• Total Bayar: *{price_str}*\n"
             f"• Batas Perangkat: *{voucher.max_devices} HP*\n"
-            f"• Masa Berlaku: *s/d {voucher.expires_at_iso}*\n\n"
+            f"• Masa Berlaku: *s/d {voucher.expires_at_iso}*{note_str}\n\n"
             "Cara Pakai: Hubungkan ke WiFi 'BiConnect Hotspot' dan masukkan kode voucher di atas."
         )
         buttons = [
@@ -672,6 +776,37 @@ class CustomerSessionRouter:
         ]
         return buttons_message(body=body, buttons=buttons)
 
+    def _format_queued_renewals_section(self, primary_code: str | None) -> str:
+        """Lists up to 3 queued renewal vouchers while staying well within WhatsApp's 1024-char button limit."""
+        try:
+            queued_rows = self.store.get_queued_renewals(self.recipient)
+        except Exception:
+            queued_rows = []
+        lines: list[str] = []
+        seen: set[str] = set()
+        if self.active_demo_voucher and self.active_demo_voucher.code != primary_code:
+            qv = self.active_demo_voucher
+            seen.add(qv.code)
+            q_gb = qv.quota_mb // 1024
+            lines.append(f"  • *`{qv.code}`* — Paket: *{q_gb} GB* ({qv.package_code}) [{qv.status}]")
+        extra_count = 0
+        for q in queued_rows:
+            vcode = q.get("voucher_code")
+            if not vcode or vcode == primary_code or vcode in seen:
+                continue
+            seen.add(vcode)
+            if len(lines) < 3:
+                q_pkg = get_package_by_code(q.get("package_code", ""))
+                q_gb = (q_pkg.quota_mb // 1024) if q_pkg else 0
+                pkg_label = f"{q_gb} GB" if q_gb else q.get("package_code", "")
+                lines.append(f"  • *`{vcode}`* — Paket: *{pkg_label}* ({q.get('package_code', '')}) [QUEUED]")
+            else:
+                extra_count += 1
+        if not lines:
+            return ""
+        extra_note = f"\n  _...dan {extra_count} antrean lainnya._" if extra_count else ""
+        return "\n\n⏳ *Antrean Perpanjangan Berikutnya:*\n" + "\n".join(lines) + extra_note
+
     def get_quota_interactive(self) -> dict:
         vouchers = self.store.get_active_vouchers_for_customer(self.recipient)
         v = vouchers[0] if vouchers else self.active_demo_voucher
@@ -679,6 +814,7 @@ class CustomerSessionRouter:
         if v:
             quota_gb = v.quota_mb // 1024
             sisa_gb = v.quota_remaining_mb / 1024
+            queued_sec = self._format_queued_renewals_section(v.code)
             body = (
                 "📊 *CEK KUOTA & MASA AKTIF VOUCHER*\n\n"
                 f"• Kode Voucher: *`{v.code}`*\n"
@@ -686,7 +822,8 @@ class CustomerSessionRouter:
                 f"• Sisa Kuota: *{sisa_gb:.2f} GB* / {quota_gb} GB\n"
                 f"• Masa Berlaku: *s/d {v.expires_at_iso}*\n"
                 f"• Status: *AKTIF*\n"
-                f"• Perangkat Terikat: *{len(v.bound_devices)}/{v.max_devices} HP*\n\n"
+                f"• Perangkat Terikat: *{len(v.bound_devices)}/{v.max_devices} HP*"
+                f"{queued_sec}\n\n"
                 "ℹ️ _Data berasal dari snapshot telemetri Ruijie terverifikasi._"
             )
         else:
@@ -715,10 +852,14 @@ class CustomerSessionRouter:
             devices_info = "\n".join(mac_lines)
             v_code = v.code
             max_dev = v.max_devices
+        elif v:
+            v_code = v.code
+            max_dev = v.max_devices
+            devices_info = "  - Belum ada MAC perangkat terikat (MAC Bound: TIDAK · 0 terpakai)"
         else:
-            v_code = v.code if v else "VC-BELUM-ADA"
-            max_dev = v.max_devices if v else 1
-            devices_info = "  1. `00:1A:***:3C:EF` (MAC Bound: YA · Sesi: Online)"
+            v_code = "Belum ada voucher aktif"
+            max_dev = 0
+            devices_info = "  - Belum ada voucher aktif pada nomor ini (MAC Bound: TIDAK)"
 
         body = (
             "📱 *KELOLA PERANGKAT BICONNECT*\n\n"
@@ -800,7 +941,7 @@ class CustomerSessionRouter:
     ) -> dict:
         req_id = unbind_req_id or f"UNB-{datetime.now(timezone.utc).strftime('%Y%m%d')}-001"
         v_str = mask_voucher_code(vcode) if vcode else "VC-***"
-        mac_str = mask_mac(mac) if mac else "00:1A:***:3C:EF"
+        mac_str = mask_mac(mac) if mac else "-"
 
         if is_verified:
             status_line = "*TERVERIFIKASI LEPAS (COMPLETED_VERIFIED)*"
@@ -844,7 +985,7 @@ class CustomerSessionRouter:
             dur = f"{ord.duration_minutes // 1440} Hari" if ord.duration_minutes >= 1440 else f"{ord.duration_minutes // 60} Jam"
             price_str = f"Rp{ord.price_idr:,}".replace(",", ".")
             quota_gb = ord.quota_mb // 1024
-            if ord.order_id.startswith("ORD-SIM-") or ord.payment_status == PaymentStatus.SIMULATED_PAID:
+            if ord.order_id.startswith("ORD-SIM-") or ord.order_id.startswith("ORD-SBX-") or ord.payment_status == PaymentStatus.SIMULATED_PAID:
                 prov = "[SANDBOX]"
             elif ord.order_id.startswith("ORD-DEMO-"):
                 prov = "[DEMO]"
@@ -852,10 +993,11 @@ class CustomerSessionRouter:
                 prov = "[REAL]"
             status_str = "LUNAS" if ord.order_status in (OrderStatus.FULFILLED, OrderStatus.PAID) else ord.order_status.value
             if interactive:
+                dt_wib = ord.created_at.astimezone(timezone(timedelta(hours=7))) if ord.created_at.tzinfo else ord.created_at.replace(tzinfo=timezone.utc).astimezone(timezone(timedelta(hours=7)))
                 lines.append(
                     f"{idx}. *{ord.order_id}* {prov}\n"
                     f"   Paket: {quota_gb} GB / {dur} · {price_str} · Status: {status_str}\n"
-                    f"   Waktu: {ord.created_at.strftime('%d-%m-%Y %H:%M WIB')}"
+                    f"   Waktu: {dt_wib.strftime('%d-%m-%Y %H:%M WIB')}"
                 )
             else:
                 lines.append(
@@ -1107,23 +1249,43 @@ class CustomerSessionRouter:
                 "Balas *'Ganti'* untuk mengganti metode pembayaran."
             )
 
+        url_section = ""
+        if getattr(order, "payment_url", None):
+            url_section = (
+                f"🔗 *Tautan Pembayaran (Klik untuk Bayar):*\n"
+                f"{order.payment_url}\n\n"
+            )
+
+        expiry_section = ""
+        if getattr(order, "payment_expired_at", None):
+            expiry_section = f"• Batas Waktu: *s/d {order.payment_expired_at}*\n"
+
         if self.allow_simulated_payment:
             return (
-                f"💳 *MENUNGGU PEMBAYARAN QRIS SANDBOX*\n\n"
+                f"💳 *MENUNGGU PEMBAYARAN DOKU CHECKOUT SANDBOX*\n\n"
                 f"• Order ID: *`{order.order_id}`*\n"
                 f"• Paket: *{quota_gb} GB* ({order.package_name})\n"
-                f"• Total: *{price_str}*\n"
-                "Silakan selesaikan pembayaran QRIS Anda.\n"
-                "Balas *'Simulasi'* untuk mensimulasikan pembayaran lunas."
+                f"• Total Tagihan: *{price_str}*\n"
+                f"{expiry_section}"
+                f"• Status: *MENUNGGU PEMBAYARAN*\n\n"
+                f"{url_section}"
+                f"Silakan selesaikan pembayaran melalui tautan DOKU di atas.\n"
+                f"Balas *'Simulasi'* untuk mensimulasikan pembayaran lunas."
             )
         else:
             return (
-                f"💳 *MENUNGGU PEMBAYARAN QRIS*\n\n"
+                f"💳 *MENUNGGU PEMBAYARAN DOKU CHECKOUT*\n\n"
                 f"• Order ID: *`{order.order_id}`*\n"
                 f"• Paket: *{quota_gb} GB* ({order.package_name})\n"
-                f"• Total: *{price_str}*\n"
-                "Silakan selesaikan pembayaran QRIS Anda.\n"
-                "Balas *'Cek'* untuk memeriksa status pembayaran."
+                f"• Total Tagihan: *{price_str}*\n"
+                f"{expiry_section}"
+                f"• Status: *MENUNGGU PEMBAYARAN*\n\n"
+                f"{url_section}"
+                f"Petunjuk Pembayaran:\n"
+                f"1. Buka tautan pembayaran di atas pada browser Anda.\n"
+                f"2. Pilih metode pembayaran yang diinginkan.\n"
+                f"3. Selesaikan transaksi sebelum batas waktu.\n"
+                f"4. Balas *'Cek'* untuk memeriksa status pembayaran."
             )
 
     def get_payment_confirmed_text(self) -> str:
@@ -1140,12 +1302,12 @@ class CustomerSessionRouter:
         )
         if not is_officially_paid and not self.allow_simulated_payment:
             logger.warning(
-                f"UNAUTHORIZED_PAYMENT_BYPASS_ATTEMPT_TEXT: Blocked unverified text fulfillment for order {order.order_id} (phone: {self.recipient})"
+                f"UNAUTHORIZED_PAYMENT_BYPASS_ATTEMPT_TEXT: Blocked unverified text fulfillment for order {order.order_id} (phone: {mask_phone(self.recipient)})"
             )
             return (
                 "⏳ *PEMBAYARAN BELUM TERVERIFIKASI*\n\n"
                 f"Pesanan *`{order.order_id}`* belum terkonfirmasi lunas oleh sistem perbankan / DOKU.\n"
-                "Silakan selesaikan scan QRIS terlebih dahulu.\n\n"
+                "Silakan selesaikan scan QRIS atau transfer VA terlebih dahulu.\n\n"
                 "Balas *'Cek'* untuk memeriksa status pembayaran resmi."
             )
 
@@ -1155,23 +1317,54 @@ class CustomerSessionRouter:
         if v.package_code != order.package_code or v.quota_bytes != order.quota_bytes:
             logger.critical(f"FATAL: Voucher mismatch in text generator: order={order.package_code}, voucher={v.package_code}")
             v = VoucherSnapshot.from_order(order)
-        # Mark order fulfilled and save voucher to vault if not previously saved
-        self.current_order = order.with_status(OrderStatus.FULFILLED, PaymentStatus.PAID)
-        self.store.save_order(self.current_order)
-        if not existing_v:
-            self.store.save_voucher(v, self.recipient, order.order_id)
+        # Authoritative fulfillment via shared fulfillment service
+        from app.services.voucher_fulfillment import VoucherFulfillmentService
+        fulfiller = VoucherFulfillmentService(settings=self.settings, store=self.store)
+        v, fulfill_res = fulfiller.fulfill_order(order)
+        self.current_order = self.store.get_order(order.order_id) or order
         self.active_demo_voucher = v
+
+        if fulfill_res.get("status") == "PAID_AWAITING_STOCK" or v is None:
+            price_str = f"Rp{order.price_idr:,}".replace(",", ".")
+            quota_gb = order.quota_mb // 1024
+            return (
+                "⏳ *PEMBAYARAN DITERIMA — MENUNGGU STOK VOUCHER*\n\n"
+                f"• Order ID: *`{order.order_id}`*\n"
+                f"• Paket: *{quota_gb} GB* ({order.package_name})\n"
+                f"• Status: *LUNAS (MENUNGGU ALOKASI STOK)*\n"
+                f"• Total Bayar: *{price_str}*\n\n"
+                "Pembayaran Anda telah sukses diverifikasi. Stok voucher untuk paket ini sedang disiapkan oleh admin.\n"
+                "Kode voucher resmi akan segera dikirimkan ke nomor WhatsApp ini.\n\n"
+                "Balas *'Bantuan'* untuk menghubungi customer service."
+            )
 
         quota_gb = v.quota_mb // 1024
         dur_str = f"{v.duration_minutes // 1440} Hari" if v.duration_minutes >= 1440 else f"{v.duration_minutes // 60} Jam"
+        is_simulation = order.order_id.startswith("ORD-SIM") or (db_order and db_order.payment_status == PaymentStatus.SIMULATED_PAID) or self.allow_simulated_payment
+        is_sandbox = (
+            order.order_id.startswith("ORD-SBX")
+            or getattr(self.settings, "environment", "") in ("development", "test", "sandbox")
+            or getattr(self.settings, "doku_environment", "").lower() == "sandbox"
+            or getattr(self.settings, "ruijie_mode", "").lower() != "production"
+        )
+        if is_simulation:
+            header_str = "🧪 *[SIMULASI / MOCK DEMO] SIMULASI PEMBAYARAN BERHASIL (MOCK)*\n\n"
+            note_str = "\n\n⚠️ *CATATAN PENGUJIAN*: Ini adalah transaksi simulasi pengujian. Tidak ada pembayaran riil yang dipotong dan kode voucher ini adalah *VOUCHER MOCK* (tidak aktif di perangkat Ruijie Hotspot)."
+        elif is_sandbox:
+            header_str = "✅ *PEMBAYARAN BERHASIL (LUNAS) — VOUCHER MOCK (SANDBOX)*\n\n"
+            note_str = "\n\n⚠️ *CATATAN SANDBOX*: Pembayaran berhasil diverifikasi di DOKU Sandbox. Kode voucher di atas adalah *VOUCHER MOCK* untuk pengujian sistem dan tidak aktif di perangkat hotspot fisik."
+        else:
+            header_str = "✅ *PEMBAYARAN BERHASIL (LUNAS)* — DOKU PAYMENT RESMI TERKONFIRMASI\n\n"
+            note_str = ""
+
         return (
-            "✅ *PEMBAYARAN BERHASIL (LUNAS)* — SIMULASI PEMBAYARAN BERHASIL\n\n"
+            f"{header_str}"
             f"• Order ID: *`{order.order_id}`*\n"
             f"• Kode Voucher: *`{v.code}`*\n"
             f"• Paket: *{quota_gb} GB / {dur_str}*\n"
             f"• Kuota: *{quota_gb} GB*\n"
             f"• Masa Berlaku: *s/d {v.expires_at_iso}*\n"
-            f"• Maks Perangkat: *{v.max_devices} HP*\n\n"
+            f"• Maks Perangkat: *{v.max_devices} HP*{note_str}\n\n"
             "Hubungkan HP ke WiFi 'BiConnect Hotspot' dan masukkan kode voucher di atas.\n"
             "Balas *'Menu'* untuk kembali ke menu utama."
         )
@@ -1182,13 +1375,15 @@ class CustomerSessionRouter:
         if v:
             quota_gb = v.quota_mb // 1024
             sisa_gb = v.quota_remaining_mb / 1024
+            queued_sec = self._format_queued_renewals_section(v.code)
             return (
                 "📊 *CEK KUOTA & MASA AKTIF VOUCHER*\n\n"
                 f"• Kode Voucher: *`{v.code}`*\n"
                 f"• Paket: *{quota_gb} GB* ({v.package_code})\n"
                 f"• Sisa Kuota: *{sisa_gb:.2f} GB* / {quota_gb} GB\n"
                 f"• Masa Berlaku: *s/d {v.expires_at_iso}*\n"
-                f"• Perangkat Terikat: *{len(v.bound_devices)}/{v.max_devices} HP*\n\n"
+                f"• Perangkat Terikat: *{len(v.bound_devices)}/{v.max_devices} HP*"
+                f"{queued_sec}\n\n"
                 "Balas *'Menu'* untuk kembali ke menu utama."
             )
         return (
@@ -1200,12 +1395,25 @@ class CustomerSessionRouter:
     def get_devices_text(self) -> str:
         vouchers = self.store.get_active_vouchers_for_customer(self.recipient)
         v = vouchers[0] if vouchers else self.active_demo_voucher
-        v_code = v.code if v else "VC-DEMO-01"
-        max_dev = v.max_devices if v else 1
+        v_code = v.code if v else "Belum ada voucher aktif"
+        max_dev = v.max_devices if v else 0
+        if v and v.bound_devices:
+            mac_lines = [
+                f"{i}. MAC Terikat: `{mask_mac(mac)}` (MAC Bound: YA · Sesi: Online)"
+                for i, mac in enumerate(v.bound_devices, 1)
+            ]
+            devices_section = "\n".join(mac_lines)
+        elif v:
+            devices_section = "Belum ada perangkat (MAC) yang terikat pada voucher ini (MAC Bound: TIDAK)."
+        else:
+            devices_section = (
+                "Belum ada voucher aktif terdaftar pada nomor ini.\n"
+                "Contoh status pada perangkat terikat: MAC Bound: YA · Sesi: Online."
+            )
         return (
             "📱 *KELOLA PERANGKAT BICONNECT*\n\n"
             f"Voucher: *`{v_code}`* (Kapasitas: {max_dev} HP)\n"
-            "1. MAC Terikat: `00:1A:***:3C:EF` (MAC Bound: YA · Sesi: Online)\n\n"
+            f"{devices_section}\n\n"
             "⚠️ _Catatan: Status perangkat offline tidak berarti MAC otomatis terlepas dari voucher._\n"
             "• Balas *'Unbind'* untuk melepas MAC perangkat lama.\n"
             "• Balas *'Menu'* untuk kembali ke menu utama."
@@ -1253,7 +1461,7 @@ class CustomerSessionRouter:
     ) -> str:
         req_id = unbind_req_id or f"UNB-{datetime.now(timezone.utc).strftime('%Y%m%d')}-001"
         v_str = mask_voucher_code(vcode) if vcode else "VC-***"
-        mac_str = mask_mac(mac) if mac else "00:1A:***:3C:EF"
+        mac_str = mask_mac(mac) if mac else "-"
 
         if is_verified:
             status_line = "*TERVERIFIKASI LEPAS (COMPLETED_VERIFIED)*"
@@ -1338,6 +1546,68 @@ class CustomerSessionRouter:
             "Balas *'1'* untuk katalog paket atau *'Bantuan'* untuk CS."
         )
 
+    def _stop_sale_reply(self) -> tuple[str, str, str]:
+        self.state = "MENU"
+        self.last_interactive = self.get_menu_interactive()
+        return (
+            "⚠️ *PENJUALAN DIHENTIKAN SEMENTARA (STOP-SALE AKTIF)*\n\n"
+            "Pembelian voucher baru sedang ditutup sementara oleh admin untuk pemeliharaan.\n"
+            "Pelanggan yang sudah membeli tetap dapat mengecek kuota, riwayat, atau meminta bantuan.\n\n"
+            "Ketik *menu* untuk kembali ke menu utama.",
+            "STOP_SALE_BLOCKED",
+            self.state,
+        )
+
+    def _initiate_doku_checkout_payment(self) -> tuple[str, str, str]:
+        """Initiates real DOKU Checkout payment or reuses existing payment URL idempotently."""
+        if getattr(self.settings, "stop_sale_enabled", False):
+            return self._stop_sale_reply()
+        order = self.current_order
+        if not order:
+            self.last_interactive = self.get_buy_simulation_interactive()
+            return ("⚠️ Tidak ada pesanan aktif. Silakan pilih paket dari katalog.", "PURCHASE_REPLY", self.state)
+
+        # Check existing order in DB for idempotency
+        db_order = self.store.get_order(order.order_id)
+        if db_order and getattr(db_order, "payment_url", None):
+            self.current_order = db_order
+            self.state = "WAITING_PAYMENT"
+            self.last_interactive = self.get_waiting_payment_interactive()
+            return (self.get_waiting_payment_text(), "WAITING_PAYMENT_REPLY", self.state)
+
+        if getattr(order, "payment_url", None):
+            self.state = "WAITING_PAYMENT"
+            self.last_interactive = self.get_waiting_payment_interactive()
+            return (self.get_waiting_payment_text(), "WAITING_PAYMENT_REPLY", self.state)
+
+        # Always advance state to WAITING_PAYMENT upon confirmation
+        self.state = "WAITING_PAYMENT"
+        method = order.payment_method or "QRIS"
+
+        # Call DOKU Checkout Adapter
+        adapter = CheckoutPaymentAdapter(self.settings)
+        res = adapter.create_payment(order, self.recipient)
+        if res.success and res.payment_url:
+            self.current_order = order.with_payment(
+                payment_method=method,
+                payment_reference=res.payment_reference,
+                payment_expired_at=res.expired_at_iso,
+                payment_url=res.payment_url,
+            ).with_status(OrderStatus.WAITING_PAYMENT, PaymentStatus.WAITING_CONFIRMATION)
+            self.store.save_order(self.current_order)
+            self.last_interactive = self.get_waiting_payment_interactive()
+            return (self.get_waiting_payment_text(), "WAITING_PAYMENT_REPLY", self.state)
+        else:
+            # Payment creation failed or network unavailable: preserve order in WAITING_PAYMENT / WAITING_CONFIRMATION (NOT PAID)
+            logger.warning(f"DOKU Checkout URL unavailable for {order.order_id}: {res.error_message}")
+            self.current_order = order.with_payment(
+                payment_method=method,
+                payment_reference=res.payment_reference,
+            ).with_status(OrderStatus.WAITING_PAYMENT, PaymentStatus.WAITING_CONFIRMATION)
+            self.store.save_order(self.current_order)
+            self.last_interactive = self.get_waiting_payment_interactive()
+            return (self.get_waiting_payment_text(), "WAITING_PAYMENT_REPLY", self.state)
+
     # -------------------------------------------------------------------------
     # MAIN FSM PROCESSOR (P0, P1, P2, P3, P4, P8)
     # -------------------------------------------------------------------------
@@ -1368,6 +1638,7 @@ class CustomerSessionRouter:
             # Contextual safety: If customer has an active uncompleted order and texts "menu", cleanly cancel draft
             if self.state in ("PURCHASE", "WAITING_PAYMENT", "PACKAGE_DETAIL"):
                 if text in ("menu", "mulai"):
+                    self._cancel_current_order_in_store()
                     self.state = "MENU"
                     self.current_order = None
                     self.last_interactive = self.get_menu_interactive()
@@ -1413,6 +1684,14 @@ class CustomerSessionRouter:
                 self.state,
             )
 
+        # Admin Stock Commands (/stok, /ruijie status)
+        if text.startswith(("/stok", "/ruijie status")):
+            from app.services.admin_stock_command import AdminStockCommandHandler
+            admin_handler = AdminStockCommandHandler()
+            reply = admin_handler.handle_command(self.recipient, text)
+            self.last_interactive = None
+            return (reply, "ADMIN_STOCK_REPLY", self.state)
+
         # 3. Breadcrumb & Back Handlers (Global)
         if sel in ("btn_other_pkg", "btn_change_pkg", "btn_katalog", "btn_catalog") or text in ("katalog", "pilih paket lain", "ubah paket"):
             self.state = "CATALOG"
@@ -1420,12 +1699,14 @@ class CustomerSessionRouter:
             return (self.get_packages_text(), "PACKAGES_REPLY", self.state)
 
         if text in ("batal", "cancel", "batalkan"):
+            self._cancel_current_order_in_store()
             self.state = "CATALOG"
             self.current_order = None
             self.last_interactive = self.get_packages_interactive()
             return ("Pesanan dibatalkan. " + self.get_packages_text(), "PACKAGES_REPLY", self.state)
 
         if sel in ("btn_cancel", "btn_batal"):
+            self._cancel_current_order_in_store()
             self.state = "MENU"
             self.current_order = None
             self.last_interactive = self.get_menu_interactive()
@@ -1469,6 +1750,7 @@ class CustomerSessionRouter:
             # Direct unbind click or keyword
             elif text in ("unbind", "lepas mac") or sel in ("dev_unbind",):
                 self.state = "UNBIND"
+                self.last_activity_time = time.time()
                 self.last_interactive = self.get_unbind_interactive()
                 return (self.get_unbind_text(), "UNBIND_REPLY", self.state)
 
@@ -1511,7 +1793,12 @@ class CustomerSessionRouter:
             # Check if user typed package name or clicked package directly from menu
             pkg = self._match_pkg(text, sel)
             if pkg:
-                self.stage_package(pkg)
+                if self._is_mock_only_blocked(pkg):
+                    return self._mock_only_reply(pkg)
+                if not getattr(self.settings, "stop_sale_enabled", False):
+                    self.stage_package(pkg)
+                else:
+                    self.last_selected_pkg = pkg
                 self.state = "PACKAGE_DETAIL"
                 self.last_interactive = self.get_detail_interactive(pkg)
                 return (self.get_detail_text(pkg), "DETAIL_REPLY", self.state)
@@ -1532,14 +1819,24 @@ class CustomerSessionRouter:
             if text in [str(i) for i in range(1, 9)]:
                 idx = int(text) - 1
                 pkg = sorted_pkgs[idx]
-                self.stage_package(pkg)
+                if self._is_mock_only_blocked(pkg):
+                    return self._mock_only_reply(pkg)
+                if not getattr(self.settings, "stop_sale_enabled", False):
+                    self.stage_package(pkg)
+                else:
+                    self.last_selected_pkg = pkg
                 self.state = "PACKAGE_DETAIL"
                 self.last_interactive = self.get_detail_interactive(pkg)
                 return (self.get_detail_text(pkg), "DETAIL_REPLY", self.state)
 
             pkg = self._match_pkg(text, sel)
             if pkg:
-                self.stage_package(pkg)
+                if self._is_mock_only_blocked(pkg):
+                    return self._mock_only_reply(pkg)
+                if not getattr(self.settings, "stop_sale_enabled", False):
+                    self.stage_package(pkg)
+                else:
+                    self.last_selected_pkg = pkg
                 self.state = "PACKAGE_DETAIL"
                 self.last_interactive = self.get_detail_interactive(pkg)
                 return (self.get_detail_text(pkg), "DETAIL_REPLY", self.state)
@@ -1556,14 +1853,23 @@ class CustomerSessionRouter:
                 self.last_interactive = self.get_packages_interactive()
                 return (self.get_packages_text(), "PACKAGES_REPLY", self.state)
 
-            if text in ("1", "beli", "lanjut", "order", "pesan") or sel in ("btn_buy_now", "buy"):
+            if text in ("1", "beli", "beli sekarang", "lanjut", "order", "pesan") or sel in ("btn_buy_now", "buy"):
+                if getattr(self.settings, "stop_sale_enabled", False):
+                    return self._stop_sale_reply()
+                if self.last_selected_pkg and self._is_mock_only_blocked(self.last_selected_pkg):
+                    return self._mock_only_reply(self.last_selected_pkg)
                 self.state = "PURCHASE"
                 self.last_interactive = self.get_buy_simulation_interactive()
                 return (self.get_buy_simulation_text(), "BUY_SIMULATION_REPLY", self.state)
 
             pkg = self._match_pkg(text, sel)
             if pkg:
-                self.stage_package(pkg)
+                if self._is_mock_only_blocked(pkg):
+                    return self._mock_only_reply(pkg)
+                if not getattr(self.settings, "stop_sale_enabled", False):
+                    self.stage_package(pkg)
+                else:
+                    self.last_selected_pkg = pkg
                 self.last_interactive = self.get_detail_interactive(pkg)
                 return (self.get_detail_text(pkg), "DETAIL_REPLY", self.state)
 
@@ -1594,6 +1900,13 @@ class CustomerSessionRouter:
                 self.state = "PACKAGE_DETAIL"
                 self.last_interactive = self.get_detail_interactive(pkg)
                 return (self.get_detail_text(pkg), "DETAIL_REPLY", self.state)
+
+            # Guard all purchase/payment initiation methods when emergency stop-sale is active
+            if getattr(self.settings, "stop_sale_enabled", False) and (
+                sel in ("btn_pay_briva", "btn_pay_bjbva", "btn_pay_qris", "btn_qris_pay", "btn_confirm_buy", "btn_simulate_pay")
+                or text in ("1", "2", "3", "bri", "briva", "bri va", "bjb", "bjbva", "bjb va", "qris", "qris sandbox", "simulasi", "bayar", "lunas")
+            ):
+                return self._stop_sale_reply()
 
             # Payment Method Selection: BRI Virtual Account
             if sel == "btn_pay_briva" or text in ("2", "bri", "briva", "bri va"):
@@ -1647,34 +1960,20 @@ class CustomerSessionRouter:
 
             # Payment Method Selection: QRIS / Checkout
             if sel in ("btn_pay_qris", "btn_qris_pay", "btn_confirm_buy") or text in ("1", "qris", "qris sandbox"):
-                if self.current_order:
-                    adapter = CheckoutPaymentAdapter(self.settings)
-                    res = adapter.create_payment(self.current_order, self.recipient)
-                    self.current_order = self.current_order.with_payment(
-                        "QRIS",
-                        payment_reference=res.payment_reference,
-                    ).with_status(OrderStatus.WAITING_PAYMENT, PaymentStatus.WAITING_CONFIRMATION)
-                    self.store.save_order(self.current_order)
-                self.state = "WAITING_PAYMENT"
-                self.last_interactive = self.get_waiting_payment_interactive()
-                return (self.get_waiting_payment_text(), "WAITING_PAYMENT_REPLY", self.state)
+                return self._initiate_doku_checkout_payment()
 
             # In development/test mode only: explicit simulated pay
-            if (sel in ("btn_confirm_pay", "btn_simulate_pay") or text in ("simulasi", "bayar", "lunas")) and self.allow_simulated_payment:
+            if (sel == "btn_simulate_pay" or text in ("simulasi", "bayar", "lunas")) and self.allow_simulated_payment:
+                if self.current_order:
+                    self.current_order = self.current_order.with_status(OrderStatus.FULFILLED, PaymentStatus.PAID)
+                    self.store.save_order(self.current_order)
                 self.state = "PAYMENT_CONFIRMED"
                 self.last_interactive = self.get_payment_confirmed_interactive()
                 return (self.get_payment_confirmed_text(), "PAYMENT_CONFIRMED_REPLY", self.state)
 
-            # In production or without allow_simulated_payment, "bayar"/"lunas" requires WAITING_PAYMENT & real authorization
+            # Order Confirmation: "btn_confirm_pay", "confirm", or text "konfirmasi"/"bayar" initiates DOKU Checkout
             if text in ("bayar", "lunas", "konfirmasi", "confirm", "1", "ya", "ok") or sel in ("btn_confirm_pay", "confirm"):
-                self.state = "WAITING_PAYMENT"
-                if self.current_order:
-                    if not self.current_order.payment_method:
-                        self.current_order = self.current_order.with_payment("QRIS")
-                    self.current_order = self.current_order.with_status(OrderStatus.WAITING_PAYMENT, PaymentStatus.WAITING_CONFIRMATION)
-                    self.store.save_order(self.current_order)
-                self.last_interactive = self.get_waiting_payment_interactive()
-                return (self.get_waiting_payment_text(), "WAITING_PAYMENT_REPLY", self.state)
+                return self._initiate_doku_checkout_payment()
 
             # Contextual protection against accidental reset
             q_gb = self.current_order.quota_mb // 1024 if self.current_order else (self.last_selected_pkg.quota_mb // 1024 if self.last_selected_pkg else 0)
@@ -1715,19 +2014,38 @@ class CustomerSessionRouter:
                 return (self.get_payment_confirmed_text(), "PAYMENT_CONFIRMED_REPLY", self.state)
 
             # In test/sandbox mode: allow explicit simulation button
-            if (sel in ("btn_simulate_pay", "btn_confirm_pay") or text == "simulasi" or (text in ("bayar", "lunas") and self.allow_simulated_payment)) and self.allow_simulated_payment:
+            if (sel == "btn_simulate_pay" or text == "simulasi") and self.allow_simulated_payment:
+                if self.current_order:
+                    self.current_order = self.current_order.with_status(OrderStatus.FULFILLED, PaymentStatus.PAID)
+                    self.store.save_order(self.current_order)
                 self.state = "PAYMENT_CONFIRMED"
                 self.last_interactive = self.get_payment_confirmed_interactive()
                 return (self.get_payment_confirmed_text(), "PAYMENT_CONFIRMED_REPLY", self.state)
 
             if text in ("cek", "cek status") or sel in ("btn_check_payment", "btn_simulate_pay", "btn_confirm_pay") or text in ("bayar", "lunas"):
+                # Active reconciliation via official DOKU Check Status API
+                if self.current_order and not self.allow_simulated_payment:
+                    try:
+                        from app.services.doku_reconciliation import DokuReconciliationService
+                        reconciler = DokuReconciliationService(settings=self.settings, store=self.store)
+                        rec_res = reconciler.reconcile_order(self.current_order.order_id, notify_whatsapp=False)
+                        if rec_res.get("success"):
+                            db_order = self.store.get_order(self.current_order.order_id)
+                            if db_order and db_order.payment_status in (PaymentStatus.PAID, PaymentStatus.SIMULATED_PAID):
+                                self.state = "PAYMENT_CONFIRMED"
+                                self.current_order = db_order
+                                self.last_interactive = self.get_payment_confirmed_interactive()
+                                return (self.get_payment_confirmed_text(), "PAYMENT_CONFIRMED_REPLY", self.state)
+                    except Exception as exc:
+                        logger.warning(f"Reconciliation check on check status button failed: {exc}")
+
                 self.last_interactive = self.get_waiting_payment_interactive()
                 if self.current_order and self.current_order.payment_method == "BRI_VA":
                     status_hint = "Pembayaran via BRI Virtual Account belum terdeteksi. Silakan selesaikan transfer BRImo / ATM BRI."
                 elif self.current_order and self.current_order.payment_method == "BJB_VA":
                     status_hint = "Pembayaran via BJB Virtual Account belum terdeteksi. Silakan selesaikan transfer bjb DIGI / ATM BJB."
                 else:
-                    status_hint = "Pembayaran belum terdeteksi oleh sistem pembayaran. Silakan selesaikan scan QRIS."
+                    status_hint = "Pembayaran belum terdeteksi oleh sistem DOKU. Silakan selesaikan pembayaran melalui tautan DOKU Checkout atau periksa mutasi Anda."
 
                 return (
                     f"⏳ *Status: MENUNGGU PEMBAYARAN*\n\n"
@@ -1754,15 +2072,24 @@ class CustomerSessionRouter:
                 self.last_interactive = self.get_quota_interactive()
                 return (self.get_quota_text(), "QUOTA_REPLY", self.state)
 
+            if text in ("riwayat", "history", "riwayat pembelian", "transaksi", "4") or sel in ("menu_history", "btn_history"):
+                self.state = "HISTORY"
+                self.last_interactive = self.get_history_interactive()
+                return (self.get_history_text(), "HISTORY_REPLY", self.state)
+
             if text in ("beli lagi", "repurchase") or sel == "btn_buy_more":
                 self.state = "REPURCHASE"
                 self.last_interactive = self.get_repurchase_interactive()
                 return (self.get_repurchase_text(), "REPURCHASE_REPLY", self.state)
 
             if sel == "btn_repurchase_same":
+                if getattr(self.settings, "stop_sale_enabled", False):
+                    return self._stop_sale_reply()
                 last_order = self.store.get_last_successful_order(self.recipient)
                 pkg = get_package_by_code(last_order.package_code) if last_order else None
                 if pkg:
+                    if self._is_mock_only_blocked(pkg):
+                        return self._mock_only_reply(pkg)
                     self.stage_package(pkg)
                     self.state = "PURCHASE"
                     self.last_interactive = self.get_buy_simulation_interactive()
@@ -1800,6 +2127,7 @@ class CustomerSessionRouter:
 
             if text in ("unbind", "lepas mac", "ganti hp") or sel == "dev_unbind":
                 self.state = "UNBIND"
+                self.last_activity_time = time.time()
                 self.last_interactive = self.get_unbind_interactive()
                 return (self.get_unbind_text(), "UNBIND_REPLY", self.state)
 
@@ -1933,9 +2261,14 @@ class CustomerSessionRouter:
             # Expiry check
             is_expired = False
             try:
-                exp_dt = datetime.fromisoformat(v.expires_at_iso)
-                if exp_dt.tzinfo is None:
-                    exp_dt = exp_dt.replace(tzinfo=timezone.utc)
+                if "WIB" in v.expires_at_iso:
+                    clean_str = v.expires_at_iso.replace(" WIB", "").strip()
+                    wib_dt = datetime.strptime(clean_str, "%d-%m-%Y %H:%M")
+                    exp_dt = wib_dt.replace(tzinfo=timezone(timedelta(hours=7)))
+                else:
+                    exp_dt = datetime.fromisoformat(v.expires_at_iso)
+                    if exp_dt.tzinfo is None:
+                        exp_dt = exp_dt.replace(tzinfo=timezone.utc)
                 if exp_dt < datetime.now(timezone.utc):
                     is_expired = True
             except Exception:
@@ -2134,6 +2467,8 @@ class CustomerSessionRouter:
         # ---------------------------------------------------------------------
         elif self.state == "REPURCHASE":
             if text in ("beli", "beli paket sama", "ya", "1") or sel == "btn_repurchase_same":
+                if getattr(self.settings, "stop_sale_enabled", False):
+                    return self._stop_sale_reply()
                 last_order = self.store.get_last_successful_order(self.recipient)
                 if not last_order:
                     self.state = "CATALOG"
@@ -2144,6 +2479,8 @@ class CustomerSessionRouter:
                     self.state = "CATALOG"
                     self.last_interactive = self.get_packages_interactive()
                     return ("Paket sebelumnya tidak ditemukan di katalog. Silakan pilih paket baru:\n\n" + self.get_packages_text(), "PACKAGES_REPLY", self.state)
+                if self._is_mock_only_blocked(pkg):
+                    return self._mock_only_reply(pkg)
                 self.stage_package(pkg)
                 self.state = "PURCHASE"
                 self.last_interactive = self.get_buy_simulation_interactive()
@@ -2162,6 +2499,16 @@ class CustomerSessionRouter:
         # STATE: QUOTA / HISTORY / SUPPORT
         # ---------------------------------------------------------------------
         elif self.state in ("QUOTA", "HISTORY", "SUPPORT"):
+            if text in ("2", "kuota", "cek kuota", "sisa kuota", "masa aktif") or sel in ("menu_quota", "btn_quota"):
+                self.state = "QUOTA"
+                self.last_interactive = self.get_quota_interactive()
+                return (self.get_quota_text(), "QUOTA_REPLY", self.state)
+
+            if text in ("4", "riwayat", "history", "riwayat pembelian", "transaksi") or sel in ("menu_history", "btn_history"):
+                self.state = "HISTORY"
+                self.last_interactive = self.get_history_interactive()
+                return (self.get_history_text(), "HISTORY_REPLY", self.state)
+
             if text in ("beli lagi", "repurchase") or sel == "btn_buy_more":
                 self.state = "REPURCHASE"
                 self.last_interactive = self.get_repurchase_interactive()

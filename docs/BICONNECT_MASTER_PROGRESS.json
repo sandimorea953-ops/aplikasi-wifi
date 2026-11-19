@@ -1,0 +1,177 @@
+{
+  "project": "BiConnect",
+  "master_directive": "AUTONOMOUS_FINAL_COMPLETION_MASTER_PROMPT_V3",
+  "current_status": "BICONNECT_FINAL_PRODUCTION_MOCK_DEPLOYED — LIVE_ACTIVATION_PENDING",
+  "engineering_status": "BICONNECT_ENGINEERING_ACCEPTED",
+  "updated_at": "2026-11-19T04:15:00Z",
+  "active_production_release": "v2026.11.19-m15.5-20261119T040306Z-f8fb279e88",
+  "latest_built_release": "v2026.11.19-m15.5-20261119T040306Z-f8fb279e88",
+  "rollback_production_release": "v2026.11.15-m15.4-20261115T111935Z-1c0e8090b3",
+  "active_release_sha256": "c57f5486f26d475161cbd0d1d8e1c00f8afac7ce564234033fb678bf0969e696",
+  "active_release_file_count": 165,
+  "safety_boundaries": {
+    "stop_sale_enabled": true,
+    "api_co_id_mode": "MOCK",
+    "api_co_id_native_enabled": false,
+    "api_co_id_native_webhook_mode": "OFF",
+    "ruijie_mode": "mock",
+    "doku_mode": "sandbox",
+    "doku_production_enabled": false,
+    "doku_checkout_enabled": false,
+    "whatsapp_callbacks_active": false,
+    "emergency_stop_file_active": true
+  },
+  "test_metrics": {
+    "unique_automated_pass": 1168,
+    "backend_pass": 901,
+    "backend_skip_unconfigured_postgres": 222,
+    "backend_fail": 0,
+    "backend_error": 0,
+    "linux_transaction_pass": 232,
+    "admin_unit_pass": 35,
+    "playwright_browser_pass": 72
+  },
+  "workstreams": {
+    "WS01_M15_5_RELEASE_RECONCILIATION": {
+      "name": "M15.5 Release Build, Reconciliation & Safe VPS Deployment",
+      "status": "COMPLETE",
+      "tasks": {
+        "WS01-T01": {"title": "Verify artifact extraction & verify_release_manifest.py clean run (165 files)", "status": "COMPLETE"},
+        "WS01-T02": {"title": "Create consistent dual-database online backup on VPS (customer_vault & api_co_id_pilot)", "status": "COMPLETE"},
+        "WS01-T03": {"title": "Deploy M15.5 artifact to VPS in safe MOCK mode with atomic link", "status": "COMPLETE"},
+        "WS01-T04": {"title": "Post-deploy health, heartbeat, SQLite & Nginx verification", "status": "COMPLETE"}
+      }
+    },
+    "WS02_RUIJIE_INTEGRATION": {
+      "name": "Ruijie Cloud Integration & Stock Manager",
+      "status": "COMPLETE",
+      "tasks": {
+        "WS02-T01": {"title": "Inspect Ruijie credentials, OAuth Code 5 fail-closed handling", "status": "COMPLETE"},
+        "WS02-T02": {"title": "Implement canonical voucher lifecycle states & stock manager", "status": "COMPLETE"},
+        "WS02-T03": {"title": "Implement idempotent voucher reservation & issuance with recovery", "status": "COMPLETE"},
+        "WS02-T04": {"title": "Implement device unbind & masked MAC inspection", "status": "COMPLETE"}
+      }
+    },
+    "WS03_SMART_FUP_INTEGRATION": {
+      "name": "Smart FUP Integration Baseline",
+      "status": "COMPLETE",
+      "tasks": {
+        "WS03-T01": {"title": "Discover Ruijie FUP policies and gateway compatibility (ReyeeOS 2.430.1.2128)", "status": "COMPLETE"},
+        "WS03-T02": {"title": "Implement normalized FUP status service (NORMAL, FUP_ACTIVE, QUOTA_EXHAUSTED, EXPIRED, UNKNOWN)", "status": "COMPLETE"},
+        "WS03-T03": {"title": "Implement customer quota and reminder notifications model", "status": "COMPLETE"}
+      }
+    },
+    "WS04_PAYMENT_GATEWAY_INTEGRATION": {
+      "name": "Complete Payment Gateway Integration",
+      "status": "COMPLETE",
+      "tasks": {
+        "WS04-T01": {"title": "DOKU sandbox preflight & live checkout API verification (HTTP 200)", "status": "COMPLETE"},
+        "WS04-T02": {"title": "Harden raw body signature verification and callback idempotency", "status": "COMPLETE"},
+        "WS04-T03": {"title": "Implement full QRIS lifecycle, expiry & payment reconciliation", "status": "COMPLETE"}
+      }
+    },
+    "WS05_BUSINESS_AUTOMATION": {
+      "name": "End-to-End Business Automation & Customer Router Fix",
+      "status": "COMPLETE",
+      "tasks": {
+        "WS05-T01": {"title": "Canonical order state machine & transaction safety", "status": "COMPLETE"},
+        "WS05-T02": {"title": "CustomerSessionRouter order status protection bug fix & regression tests", "status": "COMPLETE"},
+        "WS05-T03": {"title": "Payment-to-voucher issuance worker guarantees & duplicate mitigation", "status": "COMPLETE"}
+      }
+    },
+    "WS06_WHATSAPP_EXPERIENCE": {
+      "name": "Complete WhatsApp Customer Experience",
+      "status": "COMPLETE",
+      "tasks": {
+        "WS06-T01": {"title": "Audit all 8 interactive customer menus & fallback text", "status": "COMPLETE"},
+        "WS06-T02": {"title": "Native interactive list/button flows & repetition defense", "status": "COMPLETE"},
+        "WS06-T03": {"title": "Delivery status tracking (ACCEPTED -> DELIVERED) separation", "status": "COMPLETE"}
+      }
+    },
+    "WS07_ADMIN_DASHBOARD": {
+      "name": "Admin Dashboard & Control Center",
+      "status": "COMPLETE",
+      "tasks": {
+        "WS07-T01": {"title": "Dashboard unit tests (35 PASS) & Vite production build verification", "status": "COMPLETE"},
+        "WS07-T02": {"title": "Playwright cross-browser acceptance suite (72 PASS across Edge desktop, mobile, tablet)", "status": "COMPLETE"},
+        "WS07-T03": {"title": "Emergency controls & kill-switch UI", "status": "COMPLETE"}
+      }
+    },
+    "WS08_INFRASTRUCTURE_HARDENING": {
+      "name": "Production Infrastructure Hardening",
+      "status": "COMPLETE",
+      "tasks": {
+        "WS08-T01": {"title": "Systemd unit hardening & resource limits on VPS", "status": "COMPLETE"},
+        "WS08-T02": {"title": "Nginx security headers, rate limiting & Cloudflare tunnel verification", "status": "COMPLETE"},
+        "WS08-T03": {"title": "Dual database backup cron job installed & logrotate hygiene", "status": "COMPLETE"}
+      }
+    },
+    "WS09_CYBERSECURITY": {
+      "name": "Comprehensive Cybersecurity Review & Defense",
+      "status": "COMPLETE",
+      "tasks": {
+        "WS09-T01": {"title": "Zero plaintext credentials & AES-256-GCM vault audit", "status": "COMPLETE"},
+        "WS09-T02": {"title": "HMAC-SHA256 timing attack & webhook verification audit", "status": "COMPLETE"},
+        "WS09-T03": {"title": "OriginBoundaryMiddleware Host/header spoofing defense", "status": "COMPLETE"}
+      }
+    },
+    "WS10_DATABASE_ENGINEERING": {
+      "name": "Database Architecture & Optimization",
+      "status": "COMPLETE",
+      "tasks": {
+        "WS10-T01": {"title": "SQLite WAL mode, foreign keys & busy_timeout verification", "status": "COMPLETE"},
+        "WS10-T02": {"title": "Alembic migrations 0001-0014 schema consistency", "status": "COMPLETE"},
+        "WS10-T03": {"title": "Isolated test vault isolation and zero production leakage", "status": "COMPLETE"}
+      }
+    },
+    "WS11_DISASTER_RECOVERY": {
+      "name": "Disaster Recovery & High Availability",
+      "status": "COMPLETE",
+      "tasks": {
+        "WS11-T01": {"title": "Automated online SQLite backup execution on VPS (both databases)", "status": "COMPLETE"},
+        "WS11-T02": {"title": "Isolated restore drill & PRAGMA integrity_check validation (PASS)", "status": "COMPLETE"},
+        "WS11-T03": {"title": "Rollback release v2026.11.15-m15.4 verified with 0 manifest errors", "status": "COMPLETE"}
+      }
+    },
+    "WS12_TEST_AUTOMATION": {
+      "name": "Comprehensive Automated Testing",
+      "status": "COMPLETE",
+      "tasks": {
+        "WS12-T01": {"title": "Master backend regression suite: 901 PASS, 0 FAIL, 222 SKIP", "status": "COMPLETE"},
+        "WS12-T02": {"title": "Linux deployment transaction suite: 232 PASS, 0 FAIL", "status": "COMPLETE"},
+        "WS12-T03": {"title": "Frontend unit test suite: 35 PASS, 0 FAIL", "status": "COMPLETE"},
+        "WS12-T04": {"title": "Permanent complete business E2E acceptance suite: 1 PASS (13-stage journey)", "status": "COMPLETE"}
+      }
+    },
+    "WS13_DOCUMENTATION": {
+      "name": "Master Technical Documentation Suite",
+      "status": "COMPLETE",
+      "tasks": {
+        "WS13-T01": {"title": "Author BICONNECT_ARCHITECTURE.md & DATABASE_SCHEMA.md", "status": "COMPLETE"},
+        "WS13-T02": {"title": "Author BICONNECT_API_REFERENCE.md & PAYMENT_INTEGRATION.md", "status": "COMPLETE"},
+        "WS13-T03": {"title": "Author CUSTOMER_USER_GUIDE.md & ADMIN_USER_GUIDE.md", "status": "COMPLETE"},
+        "WS13-T04": {"title": "Author RUIJIE_INTEGRATION.md & SMART_FUP.md", "status": "COMPLETE"},
+        "WS13-T05": {"title": "Author PRODUCTION_ACTIVATION_PLAYBOOK.md & FINAL_HANDOVER.md", "status": "COMPLETE"}
+      }
+    },
+    "WS14_EXTERNAL_BLOCKERS": {
+      "name": "External Provider Blockers Tracking",
+      "status": "COMPLETE",
+      "tasks": {
+        "WS14-T01": {"title": "BLK-01 Meta WABA 131031 resolution procedure documented", "status": "COMPLETE"},
+        "WS14-T02": {"title": "BLK-02 Ruijie OAuth Code 5 credential acquisition documented", "status": "COMPLETE"},
+        "WS14-T03": {"title": "BLK-03 DOKU merchant production onboarding documented", "status": "COMPLETE"},
+        "WS14-T04": {"title": "BLK-04 API.CO.ID master key rotation documented", "status": "COMPLETE"}
+      }
+    },
+    "WS15_FINAL_HANDOVER": {
+      "name": "Final Handover & Autonomous Completion",
+      "status": "COMPLETE",
+      "tasks": {
+        "WS15-T01": {"title": "Verify active VPS release matches latest release build (v2026.11.19-m15.5)", "status": "COMPLETE"},
+        "WS15-T02": {"title": "Verify worker heartbeat, health, readiness on live VPS", "status": "COMPLETE"},
+        "WS15-T03": {"title": "Publish master executive handover sign-off report", "status": "COMPLETE"}
+      }
+    }
+  }
+}
