@@ -1,14 +1,14 @@
 {
   "project": "BiConnect",
   "master_directive": "AUTONOMOUS_FINAL_COMPLETION_MASTER_PROMPT_V3",
-  "current_status": "BICONNECT_FINAL_PRODUCTION_MOCK_DEPLOYED — LIVE_ACTIVATION_PENDING",
+  "current_status": "M16_2_PRODUCTION_MOCK_DEPLOYED — REAL_INVENTORY_PILOT_PENDING",
   "engineering_status": "BICONNECT_ENGINEERING_ACCEPTED",
-  "updated_at": "2026-11-19T09:50:00Z",
-  "active_production_release": "v2026.11.19-m15.5-20261119T040306Z-f8fb279e88",
-  "latest_built_release": "v2026.11.19-m15.5-20261119T040306Z-f8fb279e88",
-  "rollback_production_release": "v2026.11.15-m15.4-20261115T111935Z-1c0e8090b3",
-  "active_release_sha256": "c57f5486f26d475161cbd0d1d8e1c00f8afac7ce564234033fb678bf0969e696",
-  "active_release_file_count": 165,
+  "updated_at": "2026-11-19T11:00:00Z",
+  "active_production_release": "v2026.11.19-m16.2-20261119T105801Z-dd50333a47",
+  "latest_built_release": "v2026.11.19-m16.2-20261119T105801Z-dd50333a47",
+  "rollback_production_release": "v2026.11.19-m15.5-20261119T040306Z-f8fb279e88",
+  "active_release_sha256": "1c1fc9ee06981b96741ab79f6a31fec57528462760b362cd5064037e090019c6",
+  "active_release_file_count": 166,
   "safety_boundaries": {
     "stop_sale_enabled": true,
     "api_co_id_mode": "MOCK",
@@ -22,8 +22,8 @@
     "emergency_stop_file_active": true
   },
   "test_metrics": {
-    "unique_automated_pass": 1168,
-    "backend_pass": 901,
+    "unique_automated_pass": 1196,
+    "backend_pass": 929,
     "backend_skip_unconfigured_postgres": 222,
     "backend_fail": 0,
     "backend_error": 0,
@@ -171,6 +171,22 @@
         "WS15-T01": {"title": "Verify active VPS release matches latest release build (v2026.11.19-m15.5)", "status": "COMPLETE"},
         "WS15-T02": {"title": "Verify worker heartbeat, health, readiness on live VPS", "status": "COMPLETE"},
         "WS15-T03": {"title": "Publish master executive handover sign-off report", "status": "COMPLETE"}
+      }
+    },
+    "WS16_REAL_INVENTORY_ACCEPTANCE": {
+      "name": "M16.2 Real Inventory Acceptance & Safe Production Deployment",
+      "status": "COMPLETE",
+      "tasks": {
+        "WS16-T01": {"title": "Enforce atomic stock reservation before payment checkout under concurrency", "status": "COMPLETE"},
+        "WS16-T02": {"title": "Map all 8 canonical packages for physical import (OneAccount/TwoAccount/ThreeAccount semantics)", "status": "COMPLETE"},
+        "WS16-T03": {"title": "Enforce invariant: inventory linked to paid/fulfilled orders is never released", "status": "COMPLETE"},
+        "WS16-T04": {"title": "Implement late payment recovery (re-reserve or PAID_AWAITING_STOCK) & duplicate callback idempotency", "status": "COMPLETE"},
+        "WS16-T05": {"title": "Implement background stale reservation cleanup (release_stale_reservations) & process restart recovery", "status": "COMPLETE"},
+        "WS16-T06": {"title": "Harden zero credential leakage across import errors, audit ledger, and CLI tooling", "status": "COMPLETE"},
+        "WS16-T07": {"title": "Enforce truthful customer information (purchased vs remaining, activation on login, masked devices)", "status": "COMPLETE"},
+        "WS16-T08": {"title": "Add admin REST endpoints /admin/real-inventory and /admin/real-inventory/preflight", "status": "COMPLETE"},
+        "WS16-T09": {"title": "Author dedicated test suite test_m16_2_inventory_acceptance.py (10 PASS)", "status": "COMPLETE"},
+        "WS16-T10": {"title": "Build atomic release v2026.11.19-m16.2 and deploy to VPS with online backup & health verification", "status": "COMPLETE"}
       }
     }
   }

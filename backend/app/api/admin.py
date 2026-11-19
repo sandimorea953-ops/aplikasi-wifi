@@ -2,6 +2,7 @@ from typing import Literal
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import BaseModel
 
 from app.core.admin_auth import require_admin
 from app.db.models import Order, OrderStatus
@@ -159,11 +160,23 @@ def network_clients(request: Request,page_index: int=Query(0,ge=0),page_size: in
     from app.services.network_inventory import read_network
     return read_network(request.app.state.settings,'clients',page_index=page_index,page_size=page_size)
 
+def _sanitize_unbind_ticket(ticket: dict) -> dict:
+    """Redacts action tokens and masks customer phones for read-only admin projections."""
+    sanitized = dict(ticket)
+    if "action_token" in sanitized:
+        sanitized["action_token"] = "***REDACTED***"
+    phone = sanitized.get("customer_phone")
+    if isinstance(phone, str) and phone:
+        digits = "".join(filter(str.isdigit, phone))
+        sanitized["customer_phone"] = f"{digits[:3]}***{digits[-4:]}" if len(digits) >= 8 else "***"
+    return sanitized
+
+
 @router.get('/unbind-tickets')
 def unbind_tickets(status: str | None = None):
     from app.domain.customer_store import get_customer_store
     store = get_customer_store()
-    items = store.get_unbind_requests_by_status(status=status)
+    items = [_sanitize_unbind_ticket(item) for item in store.get_unbind_requests_by_status(status=status)]
     return {"total": len(items), "items": items}
 
 
@@ -174,7 +187,7 @@ def unbind_ticket_detail(request_id: str):
     ticket = store.get_unbind_request_by_id(request_id)
     if not ticket:
         raise HTTPException(404, f"Unbind request '{request_id}' not found")
-    return ticket
+    return _sanitize_unbind_ticket(ticket)
 
 
 @router.post('/unbind-tickets/{request_id}/start')
@@ -253,4 +266,298 @@ def customer_vault_summary():
         "reminders_sent_count": reminders_sent,
         "reminder_scheduler_status": scheduler.get_status(),
     }
+
+
+@router.get('/ops-health-panel')
+def ops_health_panel(request: Request):
+    """Read-only operational overview of DOKU status, Refunds, Incident Alerts, Outbox, and Audit Logs."""
+    from datetime import datetime, timezone
+    from app.domain.customer_store import get_customer_store
+    from app.services.ruijie_stock_service import RuijieStockService
+    from app.services.network_controller import NetworkControllerManager
+
+    cfg = request.app.state.settings
+    store = get_customer_store()
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    doku_status = {
+        "mode": getattr(cfg, "doku_mode", "sandbox"),
+        "production_enabled": bool(getattr(cfg, "doku_production_enabled", False)),
+        "checkout_enabled": bool(getattr(cfg, "doku_checkout_enabled", True)),
+        "checkout_credentials_present": bool(cfg.doku_checkout_client_id and cfg.doku_checkout_secret_key),
+        "snap_enabled": bool(getattr(cfg, "doku_snap_enabled", False)),
+        "snap_credentials_present": bool(cfg.doku_snap_client_id and cfg.doku_snap_client_secret),
+    }
+
+    refunds: list[dict] = []
+    audit_logs: list[dict] = []
+    outbox_stats: dict[str, int] = {}
+    awaiting_stock_count = 0
+
+    with store._get_connection() as conn:
+        try:
+            awaiting_stock_count = int(
+                conn.execute("SELECT COUNT(*) FROM customer_orders WHERE order_status = 'PAID_AWAITING_STOCK'").fetchone()[0]
+            )
+        except Exception:
+            awaiting_stock_count = 0
+
+        try:
+            r_rows = conn.execute("""
+                SELECT refund_id, order_id, amount_idr, action, before_status, after_status, operator_id, created_at
+                FROM refund_audit_ledger
+                ORDER BY rowid DESC LIMIT 20
+            """).fetchall()
+            for row in r_rows:
+                refunds.append({
+                    "refund_id": row["refund_id"],
+                    "order_id": row["order_id"],
+                    "amount_idr": int(row["amount_idr"] or 0),
+                    "action": row["action"],
+                    "status_transition": f"{row['before_status']} -> {row['after_status']}",
+                    "operator_id": row["operator_id"],
+                    "created_at": row["created_at"],
+                })
+        except Exception:
+            pass
+
+        try:
+            a_rows = conn.execute("""
+                SELECT ledger_id AS audit_id, action, package_code, order_id, operator_id, reason, created_at
+                FROM inventory_audit_ledger
+                ORDER BY rowid DESC LIMIT 25
+            """).fetchall()
+            for row in a_rows:
+                audit_logs.append({
+                    "audit_id": row["audit_id"],
+                    "action": row["action"],
+                    "package_code": row["package_code"] or "-",
+                    "order_id": row["order_id"] or "-",
+                    "operator_id": row["operator_id"] or "SYSTEM",
+                    "reason": row["reason"] or "-",
+                    "created_at": row["created_at"],
+                })
+        except Exception:
+            pass
+
+    try:
+        outbox_stats = store.get_outbox_stats()
+    except Exception:
+        outbox_stats = {}
+
+    # Incident alerts
+    alerts: list[dict[str, str]] = []
+    if awaiting_stock_count > 0:
+        alerts.append({
+            "severity": "CRITICAL",
+            "code": "PAID_AWAITING_STOCK",
+            "message": f"{awaiting_stock_count} pesanan sudah dibayar tetapi menunggu stok voucher nyata.",
+        })
+    failed_outbox_count = int(outbox_stats.get("FAILED", 0))
+    if failed_outbox_count > 0:
+        alerts.append({
+            "severity": "WARNING",
+            "code": "OUTBOX_DELIVERY_FAILED",
+            "message": f"{failed_outbox_count} notifikasi WhatsApp gagal terkirim setelah batas percobaan ulang.",
+        })
+    try:
+        stock_svc = RuijieStockService(settings=cfg, store=store)
+        hybrid = stock_svc.get_hybrid_stock()
+        for a in hybrid.alerts:
+            alerts.append({"severity": "WARNING", "code": "RUIJIE_STOCK_ALERT", "message": a})
+    except Exception:
+        pass
+
+    try:
+        nc_state = NetworkControllerManager.get_instance().policy.get_state()
+        if nc_state.emergency_disabled:
+            alerts.append({
+                "severity": "WARNING",
+                "code": "AI_EMERGENCY_DISABLED",
+                "message": "Sakelar darurat AI Network Controller sedang AKTIF (penyesuaian dibekukan).",
+            })
+    except Exception:
+        pass
+
+    try:
+        from app.services.whatsapp_health import WhatsAppReliabilityMonitor
+
+        wa_report = WhatsAppReliabilityMonitor(settings=cfg, store=store).get_readiness_report(
+            probe_provider=False
+        )
+        existing_codes = {a.get("code") for a in alerts}
+        for wa_alert in wa_report.get("alerts") or []:
+            if wa_alert.get("code") not in existing_codes:
+                alerts.append(wa_alert)
+    except Exception:
+        pass
+
+    return {
+        "generated_at": now_iso,
+        "read_only": True,
+        "doku_status": doku_status,
+        "outbox_stats": outbox_stats,
+        "awaiting_stock_count": awaiting_stock_count,
+        "incident_alerts": alerts,
+        "refunds": refunds,
+        "audit_logs": audit_logs,
+    }
+
+
+@router.get('/whatsapp-24-7-health')
+def whatsapp_24_7_health(
+    request: Request,
+    probe_provider: bool = Query(False),
+    force_refresh: bool = Query(False),
+):
+    """Read-only 24/7 operational health report for WhatsApp webhook, outbox worker, and API.CO.ID."""
+    from app.services.whatsapp_health import WhatsAppReliabilityMonitor
+
+    cfg = request.app.state.settings
+    monitor = WhatsAppReliabilityMonitor(settings=cfg)
+    return monitor.get_readiness_report(
+        probe_provider=probe_provider,
+        force_refresh=force_refresh,
+    )
+
+
+class InventoryPreflightRequest(BaseModel):
+    content: str
+    format: str | None = None
+
+
+@router.get('/real-inventory')
+def real_inventory_summary(request: Request):
+    """Admin-only real voucher inventory breakdown, audit logs, and low-stock alerts."""
+    from datetime import datetime, timezone
+    from app.core.voucher_crypto import mask_voucher_code
+    from app.domain.customer_store import get_customer_store
+
+    store = get_customer_store()
+    raw_summary = store.get_inventory_summary()
+
+    package_stats = []
+    tot_avail = 0
+    tot_resv = 0
+    tot_asgn = 0
+    tot_inv = 0
+
+    for pkg in PACKAGES:
+        st = raw_summary.get(pkg.code, {"AVAILABLE": 0, "RESERVED": 0, "ASSIGNED": 0, "INVALID": 0})
+        avail = st.get("AVAILABLE", 0)
+        resv = st.get("RESERVED", 0)
+        asgn = st.get("ASSIGNED", 0)
+        inv = st.get("INVALID", 0)
+
+        tot_avail += avail
+        tot_resv += resv
+        tot_asgn += asgn
+        tot_inv += inv
+
+        package_stats.append({
+            "code": pkg.code,
+            "display_name": pkg.display_name or pkg.code,
+            "price_idr": pkg.price_idr,
+            "quota_mb": pkg.quota_mb,
+            "duration_minutes": pkg.duration_minutes,
+            "max_devices": pkg.max_devices,
+            "available": avail,
+            "reserved": resv,
+            "assigned": asgn,
+            "invalid": inv,
+            "low_stock_warning": avail < 5,
+        })
+
+    # Recent audit logs and items
+    audit_logs = []
+    recent_items = []
+    awaiting_stock_count = 0
+
+    with store._get_connection() as conn:
+        try:
+            awaiting_stock_count = conn.execute(
+                "SELECT COUNT(*) FROM customer_orders WHERE order_status = 'PAID_AWAITING_STOCK'"
+            ).fetchone()[0]
+        except Exception:
+            pass
+
+        try:
+            rows = conn.execute("""
+                SELECT ledger_id, inventory_id, package_code, action, before_status, after_status,
+                       order_id, operator_id, reason, created_at
+                FROM inventory_audit_ledger
+                ORDER BY created_at DESC LIMIT 25
+            """).fetchall()
+            for r in rows:
+                audit_logs.append({
+                    "ledger_id": r["ledger_id"],
+                    "package_code": r["package_code"],
+                    "action": r["action"],
+                    "before_status": r["before_status"],
+                    "after_status": r["after_status"],
+                    "order_id": r["order_id"] or "-",
+                    "operator_id": r["operator_id"] or "-",
+                    "reason": r["reason"] or "-",
+                    "created_at": r["created_at"],
+                })
+        except Exception:
+            pass
+
+        try:
+            item_rows = conn.execute("""
+                SELECT inventory_id, package_code, voucher_code, status, assigned_order_id, created_at
+                FROM real_voucher_inventory
+                ORDER BY created_at DESC LIMIT 25
+            """).fetchall()
+            for ir in item_rows:
+                recent_items.append({
+                    "inventory_id": ir["inventory_id"],
+                    "package_code": ir["package_code"],
+                    "masked_voucher_code": mask_voucher_code(ir["voucher_code"]),
+                    "status": ir["status"],
+                    "assigned_order_id": ir["assigned_order_id"] or "-",
+                    "created_at": ir["created_at"],
+                })
+        except Exception:
+            pass
+
+    return {
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "totals": {
+            "available": tot_avail,
+            "reserved": tot_resv,
+            "assigned": tot_asgn,
+            "invalid": tot_inv,
+        },
+        "awaiting_stock_count": awaiting_stock_count,
+        "packages": package_stats,
+        "recent_items": recent_items,
+        "audit_logs": audit_logs,
+    }
+
+
+@router.post('/real-inventory/preflight')
+def real_inventory_preflight(payload: InventoryPreflightRequest, request: Request):
+    """Admin-only preflight dry-run validation for Ruijie voucher exports without database mutation."""
+    from app.domain.customer_store import get_customer_store
+    from app.domain.voucher_inventory import preflight_ruijie_export
+
+    store = get_customer_store()
+    with store._get_connection() as conn:
+        try:
+            existing_hashes = {
+                r[0] for r in conn.execute("SELECT code_hash FROM real_voucher_inventory").fetchall()
+            }
+        except Exception:
+            existing_hashes = set()
+
+    res = preflight_ruijie_export(
+        content=payload.content,
+        fmt=payload.format,
+        existing_hashes=existing_hashes,
+        hash_secret=store.store_secret,
+    )
+    # Remove internal ready_rows model instances from JSON response
+    res.pop("ready_rows", None)
+    return res
 

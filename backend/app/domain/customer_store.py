@@ -29,7 +29,7 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 
 import json
-
+import logging
 import os
 
 from pathlib import Path
@@ -52,10 +52,13 @@ from app.domain.voucher_inventory import VoucherInventoryItem, InventoryStatus, 
 from app.core.voucher_crypto import (
     encrypt_voucher_code,
     decrypt_voucher_code,
+    mask_voucher_code,
     rotate_voucher_ciphertext,
     VoucherKeyring,
     get_default_keyring,
 )
+
+logger = logging.getLogger("biconnect.customer_store")
 
 
 def encrypt_secret(text: str, secret_key: str | None = None) -> str:
@@ -617,7 +620,11 @@ class CustomerDataStore:
                 order.order_status == OrderStatus.CANCELLED
                 or getattr(order.payment_status, "value", str(order.payment_status)) in ("EXPIRED", "FAILED")
             )
-            if is_cancelled_or_expired:
+            is_verified_paid = (
+                order.order_status in (OrderStatus.PAID, OrderStatus.FULFILLED)
+                or getattr(order.payment_status, "value", str(order.payment_status)) in ("PAID", "SUCCESS", "SETTLED")
+            )
+            if is_cancelled_or_expired and not is_verified_paid:
                 try:
                     res_row = conn.execute(
                         "SELECT inventory_id, package_code FROM real_voucher_inventory WHERE assigned_order_id = ? AND status = 'RESERVED'",
@@ -643,6 +650,20 @@ class CustomerDataStore:
         """Releases any active RESERVED inventory voucher for an order back to AVAILABLE."""
         try:
             with self._get_connection() as conn:
+                # Invariant: Never release reservation if order is verified paid or fulfilled
+                order_row = conn.execute(
+                    "SELECT order_status, payment_status FROM customer_orders WHERE order_id = ?",
+                    (order_id,)
+                ).fetchone()
+                if order_row:
+                    order_status = str(order_row["order_status"] or "").upper()
+                    payment_status = str(order_row["payment_status"] or "").upper()
+                    if order_status in ("PAID", "FULFILLED", "ACTIVE", "COMPLETED") or payment_status in ("PAID", "SUCCESS", "SETTLED"):
+                        logger.warning(
+                            f"Refusing to release reservation for order {order_id}: order is verified PAID/FULFILLED (order_status={order_status}, payment_status={payment_status})"
+                        )
+                        return False
+
                 res_row = conn.execute(
                     "SELECT inventory_id, package_code FROM real_voucher_inventory WHERE assigned_order_id = ? AND status = 'RESERVED'",
                     (order_id,)
@@ -1895,14 +1916,19 @@ class CustomerDataStore:
         ttl_seconds: float = 1800.0,
         now_utc: datetime | None = None,
     ) -> int:
-        """Releases expired RESERVED inventory vouchers back to AVAILABLE and records audit trail."""
+        """Releases expired RESERVED inventory vouchers back to AVAILABLE and records audit trail.
+        Strict invariant: Orders that are verified PAID or FULFILLED are NEVER released."""
         now_ref = now_utc or datetime.now(timezone.utc)
         cutoff_iso = (now_ref - timedelta(seconds=ttl_seconds)).isoformat()
         now_iso = now_ref.isoformat()
         with self._get_connection() as conn:
             stale_rows = conn.execute("""
-                SELECT inventory_id, package_code, assigned_order_id FROM real_voucher_inventory
-                WHERE status = 'RESERVED' AND reserved_at IS NOT NULL AND reserved_at <= ?
+                SELECT i.inventory_id, i.package_code, i.assigned_order_id
+                FROM real_voucher_inventory i
+                LEFT JOIN customer_orders o ON i.assigned_order_id = o.order_id
+                WHERE i.status = 'RESERVED' AND i.reserved_at IS NOT NULL AND i.reserved_at <= ?
+                  AND (o.order_status IS NULL OR o.order_status NOT IN ('PAID', 'FULFILLED', 'ACTIVE', 'COMPLETED'))
+                  AND (o.payment_status IS NULL OR o.payment_status NOT IN ('PAID', 'SUCCESS', 'SETTLED'))
             """, (cutoff_iso,)).fetchall()
             released = 0
             for row in stale_rows:
@@ -1921,6 +1947,10 @@ class CustomerDataStore:
                     """, (ledger_id, row["inventory_id"], row["package_code"], row["assigned_order_id"], now_iso))
                     released += 1
             return released
+
+    def release_stale_reservations(self, ttl_seconds: float = 900.0, now_ref: datetime | None = None) -> int:
+        """Alias for release_stale_reserved_inventory."""
+        return self.release_stale_reserved_inventory(ttl_seconds=ttl_seconds, now_utc=now_ref)
 
     def mark_notification_mock_sent(self, outbox_id: str) -> bool:
         now_iso = datetime.now(timezone.utc).isoformat()
@@ -2234,7 +2264,8 @@ class CustomerDataStore:
                     result.imported_count += 1
                     result.items.append(item)
                 except sqlite3.IntegrityError as err:
-                    v_str = getattr(raw_item, "voucher_code", str(raw_item))
+                    raw_code = getattr(raw_item, "voucher_code", str(raw_item))
+                    v_str = mask_voucher_code(raw_code)
                     if "UNIQUE constraint failed" in str(err):
                         result.duplicate_count += 1
                         result.errors.append(f"Voucher code {v_str} already exists in inventory")
@@ -2242,7 +2273,8 @@ class CustomerDataStore:
                         result.invalid_count += 1
                         result.errors.append(f"Integrity error for {v_str}: {err}")
                 except Exception as err:
-                    v_str = getattr(raw_item, "voucher_code", str(raw_item))
+                    raw_code = getattr(raw_item, "voucher_code", str(raw_item))
+                    v_str = mask_voucher_code(raw_code)
                     result.invalid_count += 1
                     result.errors.append(f"Failed to import {v_str}: {err}")
 
@@ -2381,6 +2413,15 @@ class CustomerDataStore:
     def get_inventory_by_order_id(self, order_id: str) -> VoucherInventoryItem | None:
         with self._get_connection() as conn:
             row = conn.execute("SELECT * FROM real_voucher_inventory WHERE assigned_order_id = ?", (order_id,)).fetchone()
+            return self._row_to_inventory_item(row) if row else None
+
+    def get_reserved_voucher_for_order(self, order_id: str) -> VoucherInventoryItem | None:
+        """Returns the active RESERVED inventory voucher for an order, if any."""
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM real_voucher_inventory WHERE assigned_order_id = ? AND status = 'RESERVED'",
+                (order_id,)
+            ).fetchone()
             return self._row_to_inventory_item(row) if row else None
 
     def _row_to_inventory_item(self, row: sqlite3.Row) -> VoucherInventoryItem:

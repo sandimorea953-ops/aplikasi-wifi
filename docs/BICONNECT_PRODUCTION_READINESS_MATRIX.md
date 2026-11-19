@@ -29,6 +29,7 @@ This matrix evaluates every functional and non-functional requirement across BiC
 | **WhatsApp Egress** | Outbound Dispatch | `api_co_id_durable_pilot.py` | `BLOCKED_EXTERNAL` | Blocked by Meta Error 131031. Acceptance tracked. |
 | **WhatsApp Ingress** | Delivery Reconciliation | `api_co_id_durable_pilot.py` | `MOCK_VERIFIED` | Reconciles `ACCEPTED` -> `DELIVERED`/`READ`. |
 | **Ruijie Integration** | Voucher Inventory Model | `voucher_inventory.py`, `voucher_crypto.py` | `MOCK_VERIFIED` | Fernet encrypted credentials, 6-char `[a-z0-9]`. |
+| **Ruijie Integration** | Real Inventory Vault (Path A) | `voucher_inventory.py`, `customer_store.py` | `DEPLOYED_MOCK` | All 8 packages mapped, atomic CAS reservation, zero credential leakage. |
 | **Ruijie Integration** | Idempotent Issuance | `voucher_fulfillment.py` | `MOCK_VERIFIED` | Idempotent per order, prevents double issuance. |
 | **Ruijie Integration** | Smart FUP & Throttling | `ruijie_readiness.py`, `customer_router.py` | `MOCK_VERIFIED` | Normalized status: NORMAL..QUOTA_EXHAUSTED. |
 | **Payment Gateway** | DOKU Sandbox QRIS | `checkout.py`, `checkout_adapter.py` | `SANDBOX_VERIFIED` | Preflight HTTP 200, authentic QRIS generation. |
@@ -52,17 +53,17 @@ This matrix evaluates every functional and non-functional requirement across BiC
 | **Database** | SQLite WAL mode | `DEPLOYED_MOCK` | Integrity OK, persistent in `/var/lib/biconnect/`. |
 | **Backup** | Automated SQLite backup | `DEPLOYED_MOCK` | `backup_sqlite.sh` & `verify_restore_sqlite.sh`. |
 | **Rollback** | Atomic symlink rollback | `DEPLOYED_MOCK` | `rollback.sh` verified with 232 test cases. |
-| **Release Artifact** | M15.5 Bundle (165 files) | `DEPLOYED_MOCK` | SHA-256: `c57f5486f26d475161cbd0d1d8e1c00f8afac7ce564234033fb678bf0969e696`. Active on VPS. |
-| **Rollback Target** | M15.4 Bundle (165 files) | `DEPLOYED_MOCK` | Verified rollback target linked to `/opt/biconnect/previous`. |
+| **Release Artifact** | M16.2 Bundle (166 files) | `DEPLOYED_MOCK` | SHA-256: `1c1fc9ee06981b96741ab79f6a31fec57528462760b362cd5064037e090019c6`. Active on VPS. |
+| **Rollback Target** | M15.5 Bundle (165 files) | `DEPLOYED_MOCK` | Verified rollback target linked to `/opt/biconnect/previous`. |
 
 ---
 
 ## 3. Overall Production Readiness Verdict
 
 **Current Engineering Verdict:** `BICONNECT_ENGINEERING_ACCEPTED`  
-**Deployment Verdict:** `BICONNECT_FINAL_PRODUCTION_MOCK_DEPLOYED — LIVE_ACTIVATION_PENDING`  
+**Deployment Verdict:** `M16_2_PRODUCTION_MOCK_DEPLOYED — REAL_INVENTORY_PILOT_PENDING`  
 **Prerequisites for Live Public Launch:**
 1. Meta WABA Account restored (Error 131031 resolved via Meta Business Support appeal).
-2. Ruijie Open API application scope approved for Group ID `8141116`.
+2. Ruijie Open API application scope approved for Group ID `8141116` (Ticket CS261024-0020). Zero customer impact: Path A (real pre-provisioned vault inventory) is fully ready.
 3. Live payment gateway merchant KYB approval & live QRIS settlement credentials installed.
 4. API.CO.ID master key rotated via dashboard and installed via `install_api_co_id_key.ps1`.

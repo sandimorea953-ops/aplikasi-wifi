@@ -333,9 +333,16 @@ class CustomerSessionRouter:
                 logger.warning(f"Failed to cancel previous order {self.current_order.order_id}: {e}")
 
     def _is_mock_only_blocked(self, pkg: InternetPackage) -> bool:
-        """Returns True if a mock_only package is disallowed in production mode."""
+        """Returns True if a mock_only package is disallowed in production mode.
+        If real physical inventory is available in the vault, sale is permitted."""
         if not getattr(pkg, "mock_only", False):
             return False
+        # If real physical inventory is present in the vault for this package, it is NOT blocked
+        try:
+            if self.store.get_available_inventory_count(pkg.code) > 0:
+                return False
+        except Exception:
+            pass
         env = getattr(self.settings, "environment", "").lower()
         return bool(
             env == "production"
@@ -819,12 +826,13 @@ class CustomerSessionRouter:
                 "📊 *CEK KUOTA & MASA AKTIF VOUCHER*\n\n"
                 f"• Kode Voucher: *`{v.code}`*\n"
                 f"• Paket: *{quota_gb} GB* ({v.package_code})\n"
-                f"• Sisa Kuota: *{sisa_gb:.2f} GB* / {quota_gb} GB\n"
+                f"• Kuota Paket: *{quota_gb} GB*\n"
+                f"• Sisa Kuota: *{sisa_gb:.2f} GB*\n"
                 f"• Masa Berlaku: *s/d {v.expires_at_iso}*\n"
                 f"• Status: *AKTIF*\n"
                 f"• Perangkat Terikat: *{len(v.bound_devices)}/{v.max_devices} HP*"
                 f"{queued_sec}\n\n"
-                "ℹ️ _Data berasal dari snapshot telemetri Ruijie terverifikasi._"
+                "ℹ️ _Catatan: Durasi aktif mulai berjalan sejak login pertama di WiFi hotspot._"
             )
         else:
             body = (
@@ -1580,7 +1588,7 @@ class CustomerSessionRouter:
             self.last_interactive = self.get_waiting_payment_interactive()
             return (self.get_waiting_payment_text(), "WAITING_PAYMENT_REPLY", self.state)
 
-        # Pre-checkout stock check: ensure stock is available before initiating payment
+        # Pre-checkout stock reservation: atomically reserve voucher before payment checkout
         is_inventory_bound = (
             getattr(self.settings, "use_voucher_inventory", False)
             or order.order_id.startswith("ORD-PRD")
@@ -1589,16 +1597,19 @@ class CustomerSessionRouter:
             or getattr(order, "force_inventory", False)
         )
         if is_inventory_bound:
-            avail = self.store.get_available_inventory_count(order.package_code)
-            if avail <= 0:
-                logger.warning(f"CHECKOUT_BLOCKED_OUT_OF_STOCK: Package {order.package_code} has 0 available inventory.")
-                self.last_interactive = self.get_packages_interactive()
-                return (
-                    f"⚠️ Maaf, stok voucher untuk paket *{order.package_name}* sedang habis.\n\n"
-                    "Silakan pilih paket lain dari katalog atau hubungi customer service kami.",
-                    "OUT_OF_STOCK_REPLY",
-                    self.state,
-                )
+            # Check if this order already holds an active reservation
+            existing_res = self.store.get_reserved_voucher_for_order(order.order_id)
+            if not existing_res:
+                reserved = self.store.reserve_inventory_voucher(order.package_code, order.order_id, self.recipient)
+                if not reserved:
+                    logger.warning(f"CHECKOUT_BLOCKED_OUT_OF_STOCK: Package {order.package_code} reservation failed (0 available).")
+                    self.last_interactive = self.get_packages_interactive()
+                    return (
+                        f"⚠️ Maaf, stok voucher untuk paket *{order.package_name}* sedang habis.\n\n"
+                        "Silakan pilih paket lain dari katalog atau hubungi customer service kami.",
+                        "OUT_OF_STOCK_REPLY",
+                        self.state,
+                    )
 
         # Always advance state to WAITING_PAYMENT upon confirmation
         self.state = "WAITING_PAYMENT"

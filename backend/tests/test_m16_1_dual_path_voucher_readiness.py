@@ -143,14 +143,19 @@ RJ-1HARI-002,1HARI_5GB,def456,5120,1440
         valid_row = VoucherImportRow(voucher_code="RJ-VALID-8J", package_code="8JAM_2GB")
         self.assertEqual(valid_row.package_code, "8JAM_2GB")
 
-        # Mock-only multi-device packages without user_group_id must be rejected from real inventory
-        with self.assertRaises(ValueError) as ctx:
-            VoucherImportRow(voucher_code="RJ-INVALID-2HP", package_code="30HARI_140GB_2HP")
-        self.assertIn("MOCK-only", str(ctx.exception))
+        # M16.2 Resolution: Multi-device packages (2HP & 3HP) are approved for physical inventory import
+        row_2hp = VoucherImportRow(voucher_code="RJ-VALID-2HP", package_code="30HARI_140GB_2HP")
+        self.assertEqual(row_2hp.package_code, "30HARI_140GB_2HP")
+        self.assertEqual(row_2hp.max_devices, 2)
 
+        row_3hp = VoucherImportRow(voucher_code="RJ-VALID-3HP", package_code="30HARI_190GB_3HP")
+        self.assertEqual(row_3hp.package_code, "30HARI_190GB_3HP")
+        self.assertEqual(row_3hp.max_devices, 3)
+
+        # Mismatch in profile consistency must be rejected
         with self.assertRaises(ValueError) as ctx:
-            VoucherImportRow(voucher_code="RJ-INVALID-3HP", package_code="30HARI_190GB_3HP")
-        self.assertIn("MOCK-only", str(ctx.exception))
+            VoucherImportRow(voucher_code="RJ-MISMATCH-2HP", package_code="30HARI_140GB_2HP", max_devices=1)
+        self.assertIn("Max devices mismatch", str(ctx.exception))
 
         # Unknown package codes must be rejected
         with self.assertRaises(ValueError) as ctx:
