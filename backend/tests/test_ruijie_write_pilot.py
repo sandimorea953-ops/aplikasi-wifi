@@ -62,6 +62,7 @@ class RuijieWritePilotTestSuite(unittest.TestCase):
 
         self.staging_file = self.tmp / "staged.json"
         self.staging = SecureVoucherStaging(self.staging_file)
+        self.operation_file = self.tmp / "test_operation.json" 
 
         # Clean lock file if leftover
         if _LOCK_FILE.exists():
@@ -214,7 +215,7 @@ class RuijieWritePilotTestSuite(unittest.TestCase):
     def test_06_concurrent_write_attempts_only_one_permitted(self):
         """Scenario 6: Concurrent write attempts: only one operation permitted (concurrency lock)."""
         _LOCK_FILE.write_text("ACTIVE-LOCK-RUN-99", encoding="utf-8")
-        pilot = RuijieSingleVoucherWritePilot(self.settings, staging=self.staging)
+        pilot = RuijieSingleVoucherWritePilot(self.settings, staging=self.staging, operation_file=self.operation_file)
         res = pilot.execute_pilot(quantity=1)
         self.assertFalse(res.success)
         self.assertEqual(res.verdict, "M20_BLOCKED_CONCURRENT_LOCK")
@@ -243,6 +244,7 @@ class RuijieWritePilotTestSuite(unittest.TestCase):
             preflight=preflight,
             staging=self.staging,
             http_client=mock_http_client,
+            operation_file=self.operation_file,
         )
 
         res = pilot.execute_pilot(quantity=1)

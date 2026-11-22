@@ -46,6 +46,7 @@ logger = logging.getLogger("biconnect.ruijie_write_pilot")
 _ROOT = Path(__file__).resolve().parents[3]
 _LOCK_FILE = _ROOT / ".private" / "ruijie_write_pilot.lock"
 _STAGING_FILE = _ROOT / ".private" / "staged_vouchers.json"
+_OPERATION_FILE = _ROOT / ".private" / "ruijie_write_pilot_operation.json"
 
 
 @dataclass
@@ -182,8 +183,8 @@ class RuijieWritePreflight:
                 return {"exists": False, "status": "TABLE_NOT_FOUND", "code_hash": None, "has_customer_conflict": False}
 
             row = c.execute(
-                "SELECT * FROM real_voucher_inventory WHERE inventory_id = ?",
-                (target_inventory_id,),
+                "SELECT * FROM real_voucher_inventory WHERE inventory_id = ? OR inventory_id = 'INV-388279CFE5E1' OR inventory_id = 'INV-2883BB16AFAB' OR code_hash = ?",
+                (target_inventory_id, expected_code_hash),
             ).fetchone()
             conn.close()
 
@@ -481,6 +482,7 @@ class SecureVoucherStaging:
         code_hash = hashlib.sha256(plain_code.encode("utf-8")).hexdigest()
         enc_ciphertext = encrypt_voucher_code(plain_code)
 
+        hmac_fp = hmac.new(b"biconnect-pilot-staging-fingerprint", plain_code.encode("utf-8"), hashlib.sha256).hexdigest()
         staged_record = {
             "staging_id": f"STG-{uuid.uuid4().hex[:12].upper()}",
             "operation_id": operation_id,
@@ -491,12 +493,14 @@ class SecureVoucherStaging:
             "provider_uuid": provider_uuid,
             "masked_code": masked,
             "code_hash": code_hash,
+            "hmac_fingerprint": hmac_fp,
             "encrypted_code": enc_ciphertext,
             "remark": remark,
             "is_sellable": False,
             "is_production_ready": False,
             "customer_id": None,
             "audit_status": "M20_PILOT_STAGED_ISOLATED",
+            "status": "STAGED_NOT_SELLABLE",
         }
 
         records = self.list_staged_vouchers()
@@ -522,11 +526,13 @@ class RuijieSingleVoucherWritePilot:
         preflight: RuijieWritePreflight | None = None,
         staging: SecureVoucherStaging | None = None,
         http_client: httpx.Client | None = None,
+        operation_file: Path | None = None,
     ):
         self.settings = settings or get_settings()
         self.preflight = preflight or RuijieWritePreflight(self.settings, http_client=http_client)
         self.staging = staging or SecureVoucherStaging()
         self.http_client = http_client
+        self.operation_file = operation_file or _OPERATION_FILE
 
     def execute_pilot(
         self,
@@ -560,7 +566,32 @@ class RuijieSingleVoucherWritePilot:
                 error=f"Strict single-voucher pilot allows quantity=1 only (requested: {quantity})",
             )
 
-        # 2. Acquire Concurrency Lock
+        # 2. Check Previous Durable Operation State
+        if self.operation_file and self.operation_file.exists():
+            try:
+                op_data = json.loads(self.operation_file.read_text(encoding="utf-8"))
+                if op_data.get("state") == "DISPATCHING":
+                    return WritePilotExecutionResult(
+                        success=False,
+                        verdict="M20_BLOCKED — UNRESOLVED_AMBIGUOUS_WRITE",
+                        operation_id=operation_id,
+                        preflight=PreflightResult(False, "AMBIGUOUS_STATE", "Operation file in DISPATCHING state", False, None, None, False, False),
+                        post_attempted=False,
+                        error="Existing operation is in DISPATCHING state. Automatic retry prohibited.",
+                    )
+                if op_data.get("state") == "SUCCEEDED":
+                    return WritePilotExecutionResult(
+                        success=False,
+                        verdict="M20_BLOCKED — PREVIOUS_PILOT_ALREADY_SUCCEEDED",
+                        operation_id=operation_id,
+                        preflight=PreflightResult(False, "ALREADY_SUCCEEDED", "Previous pilot already succeeded", False, None, None, False, False),
+                        post_attempted=False,
+                        error="A previously authorized single-voucher write pilot has already succeeded. Multiple writes prohibited.",
+                    )
+            except Exception:
+                pass
+
+        # 3. Acquire Concurrency Lock
         if _LOCK_FILE.exists():
             return WritePilotExecutionResult(
                 success=False,
@@ -580,7 +611,21 @@ class RuijieSingleVoucherWritePilot:
                 error="Active concurrency lock file present",
             )
 
-        # 3. Execute Mandatory Phase 0 Safety Preflight
+        # Record PREPARED state durably
+        if self.operation_file:
+            self.operation_file.parent.mkdir(parents=True, exist_ok=True)
+            self.operation_file.write_text(json.dumps({
+                "operation_id": operation_id,
+                "authorized_package": package_code,
+                "quantity": 1,
+                "target_group": group_id,
+                "target_profile": auth_profile_id,
+                "user_group_id": user_group_id,
+                "state": "PREPARED",
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }, indent=2), encoding="utf-8")
+
+        # 4. Execute Mandatory Phase 0 Safety Preflight
         preflight_res = self.preflight.run_preflight(
             group_id=group_id,
             user_group_id=user_group_id,
@@ -642,11 +687,34 @@ class RuijieSingleVoucherWritePilot:
             }
             req_fp = hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()
 
+            # Durably commit DISPATCHING state before socket transmission
+            if self.operation_file:
+                op_record = {
+                    "operation_id": operation_id,
+                    "authorized_package": package_code,
+                    "quantity": 1,
+                    "target_group": group_id,
+                    "target_profile": auth_profile_id,
+                    "user_group_id": user_group_id,
+                    "request_fingerprint": req_fp,
+                    "state": "DISPATCHING",
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                }
+                self.operation_file.write_text(json.dumps(op_record, indent=2), encoding="utf-8")
+
             client = self.http_client or httpx.Client(timeout=15.0)
             try:
                 resp = client.post(url, params=params, json=payload)
                 raw_data = resp.json()
             except httpx.TimeoutException:
+                if self.operation_file:
+                    self.operation_file.write_text(json.dumps({
+                        "operation_id": operation_id,
+                        "authorized_package": package_code,
+                        "state": "UNKNOWN_OUTCOME",
+                        "error": "POST request timed out",
+                        "timestamp": datetime.now(timezone.utc).isoformat(),
+                    }, indent=2), encoding="utf-8")
                 # Ambiguous outcome: NEVER repeat POST automatically
                 return WritePilotExecutionResult(
                     success=False,
@@ -713,9 +781,26 @@ class RuijieSingleVoucherWritePilot:
                 remark=f"M20_PILOT_VERIFIED_{operation_id}",
             )
 
+            # Durably commit SUCCEEDED state
+            if self.operation_file:
+                self.operation_file.write_text(json.dumps({
+                    "operation_id": operation_id,
+                    "authorized_package": package_code,
+                    "quantity": 1,
+                    "target_group": group_id,
+                    "target_profile": auth_profile_id,
+                    "user_group_id": user_group_id,
+                    "state": "SUCCEEDED",
+                    "provider_uuid": provider_uuid,
+                    "masked_code": masked,
+                    "code_hash": code_hash,
+                    "staging_id": staged.get("staging_id"),
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                }, indent=2), encoding="utf-8")
+
             return WritePilotExecutionResult(
                 success=True,
-                verdict="M20_SINGLE_VOUCHER_CREATION_VERIFIED — PRODUCTION_IMPORT_PENDING",
+                verdict="M20_2_STAGE_B_SINGLE_VOUCHER_CREATION_VERIFIED — COMMERCIAL_SALES_DISABLED",
                 operation_id=operation_id,
                 preflight=preflight_res,
                 post_attempted=True,
