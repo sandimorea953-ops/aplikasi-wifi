@@ -51,6 +51,7 @@ class UnlimitedWhatsAppModeTestSuite(unittest.TestCase):
             environment="test",
             database_url=None,
             api_co_id_mode="PILOT",
+            api_co_id_native_enabled=False,
             api_co_id_outbound_limit_mode="UNLIMITED",
             api_co_id_pilot_max_replies=3,
             api_co_id_customer_rate_limit_per_minute=200,  # High for 100-msg test
