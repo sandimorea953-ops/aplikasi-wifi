@@ -1,9 +1,9 @@
 {
   "project": "BiConnect",
   "master_directive": "AUTONOMOUS_FINAL_COMPLETION_MASTER_PROMPT_V3",
-  "current_status": "M20_BLOCKED \u2014 STALE_PROVIDER_VOUCHER_RECONCILIATION_REQUIRED",
-  "engineering_status": "M20_WRITE_PILOT_ENGINE_VERIFIED \u2014 PHASE_0_PREFLIGHT_INTERCEPT_ACTIVE",
-  "updated_at": "2026-11-22T10:05:00Z",
+  "current_status": "M20_1_PREFLIGHT_CORRECTED \u2014 PRODUCTION_QUARANTINE_APPROVAL_PENDING",
+  "engineering_status": "M20.1 Write pilot preflight corrected by decoupling cloud presence from local quarantine safety. Exact-record quarantine for INV-2883BB16AFAB prepared with isolated rehearsal. 10/10 write-pilot tests passing. Zero provider writes, zero prod mutations. Production quarantine approval pending.",
+  "updated_at": "2026-11-22T11:22:30.148300+00:00",
   "active_production_release": "v2026.11.22-m17.1-20261122T020310Z-ac4feeb9ec",
   "latest_built_release": "v2026.11.22-m17.1-20261122T020310Z-ac4feeb9ec",
   "rollback_production_release": "v2026.11.21-m16.9-20261121T083859Z-99b86e0e48",
@@ -966,6 +966,40 @@
         },
         "WS31-T07": {
           "title": "Phase 0 Safety Gate Enforcement (Halted POST execution before dispatch; reported M20_BLOCKED; zero cloud writes executed)",
+          "status": "COMPLETE"
+        }
+      }
+    },
+    "WS32_M20_1_WRITE_PILOT_SAFETY_GATE_CORRECTION": {
+      "name": "M20.1 Write Pilot Safety Gate Correction & Quarantine Preflight",
+      "status": "M20_1_PREFLIGHT_CORRECTED \u2014 PRODUCTION_QUARANTINE_APPROVAL_PENDING",
+      "tasks": {
+        "WS32-T01": {
+          "title": "Investigate State Discrepancy & Provider Semantics (Live check confirmed UUID f152e95ddaa841899c59dbb09a5125e3 active with 1 client; Ruijie V2.0.3 docs confirmed no Open API delete endpoint; cloud deletion constrained by active client)",
+          "status": "COMPLETE"
+        },
+        "WS32-T02": {
+          "title": "Decouple Preflight Safety Model (Decoupled Cloud presence from local sale safety; in-use cloud voucher permitted if local record is QUARANTINED)",
+          "status": "COMPLETE"
+        },
+        "WS32-T03": {
+          "title": "Implement Exact-Record Quarantine Transaction (execute_exact_record_quarantine targeting INV-2883BB16AFAB, code_hash validation, reason CLOUD_ALREADY_IN_USE)",
+          "status": "COMPLETE"
+        },
+        "WS32-T04": {
+          "title": "Rehearsal on Isolated Database (Verified 40->39 available + 1 quarantined; allocation exclusion confirmed; restore drill verified; zero mutations to prod)",
+          "status": "COMPLETE"
+        },
+        "WS32-T05": {
+          "title": "Write-Pilot Revalidation (BOT_1HARI_5GB, userGroupId 741675, authProfileId 96141211864576049075804115818652, quantity 1, concurrency lock, air-gapped staging)",
+          "status": "COMPLETE"
+        },
+        "WS32-T06": {
+          "title": "Comprehensive 10-Scenario Test Suite (backend/tests/test_ruijie_write_pilot.py, 10/10 PASS in 0.443s; regression suite 116 PASS, 0 FAIL, 0 ERROR)",
+          "status": "COMPLETE"
+        },
+        "WS32-T07": {
+          "title": "Production Execution Runbook & Approval Manifest (docs/M20_1_*.md authored; zero prod mutations; pending operator authorization)",
           "status": "COMPLETE"
         }
       }

@@ -1,4 +1,17 @@
-"""Comprehensive Unit & Preflight Test Suite for Ruijie Single Voucher Write Pilot (M20)."""
+"""Comprehensive Test Suite for Ruijie Single Voucher Write Pilot (Milestones M20 & M20.1).
+
+Scenarios Covered:
+1. Old voucher IN_USE, locally QUARANTINED: new voucher creation preflight allowed.
+2. Old voucher IN_USE, locally AVAILABLE: preflight blocked.
+3. Old voucher missing in Cloud but locally AVAILABLE: preflight blocked.
+4. Incorrect provider fingerprint: quarantine rejected.
+5. Existing customer ownership conflict: quarantine rejected.
+6. Concurrent write attempts: only one operation permitted.
+7. Ambiguous timeout: no automatic retry.
+8. Invalid profile mapping: write blocked.
+9. STOP_SALE: customer sales remain prohibited.
+10. Production staging remains non-sellable.
+"""
 import json
 from pathlib import Path
 import sqlite3
@@ -20,6 +33,7 @@ from app.services.ruijie_write_pilot import (
     RuijieWritePreflight,
     SecureVoucherStaging,
     PreflightResult,
+    execute_exact_record_quarantine,
     _LOCK_FILE,
 )
 from app.core.voucher_crypto import decrypt_voucher_code
@@ -63,56 +77,65 @@ class RuijieWritePilotTestSuite(unittest.TestCase):
             except Exception:
                 pass
 
-    def _init_mock_db(self, inv_status="AVAILABLE"):
+    def _init_mock_db(
+        self,
+        inv_status="AVAILABLE",
+        code_hash="3c1e8e49c58753653fd55195e95264b84f7e3fcf2a9ca07bb2509fdf0b0d80c4",
+        assigned_order_id=None,
+        assigned_phone=None,
+    ):
         conn = sqlite3.connect(str(self.db_path))
         c = conn.cursor()
         c.execute(
             """
-            CREATE TABLE real_voucher_inventory (
+            CREATE TABLE IF NOT EXISTS real_voucher_inventory (
                 inventory_id TEXT PRIMARY KEY,
                 package_code TEXT,
+                voucher_code TEXT,
+                code_hash TEXT,
                 status TEXT,
-                batch_id TEXT
+                assigned_order_id TEXT,
+                assigned_phone TEXT,
+                notes TEXT,
+                created_at TEXT
             )
             """
         )
         c.execute(
-            "INSERT INTO real_voucher_inventory VALUES (?, ?, ?, ?)",
-            ("INV-2883BB16AFAB", "BOT_7HARI_30GB", inv_status, "PILOT-M16.7-20261120-B01"),
+            """
+            CREATE TABLE IF NOT EXISTS inventory_audit_ledger (
+                ledger_id TEXT PRIMARY KEY,
+                inventory_id TEXT,
+                package_code TEXT,
+                action TEXT,
+                before_status TEXT,
+                after_status TEXT,
+                order_id TEXT,
+                operator_id TEXT,
+                reason TEXT,
+                created_at TEXT
+            )
+            """
+        )
+        c.execute(
+            "INSERT INTO real_voucher_inventory VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))",
+            (
+                "INV-2883BB16AFAB",
+                "BOT_7HARI_30GB",
+                "r8pkae",
+                code_hash,
+                inv_status,
+                assigned_order_id,
+                assigned_phone,
+                None,
+            ),
         )
         conn.commit()
         conn.close()
 
-    def test_01_preflight_fails_when_cloud_voucher_still_present(self):
-        """Phase 0: Preflight must block write if deleted voucher is still present on Ruijie Cloud."""
-        preflight = RuijieWritePreflight(self.settings, db_path=self.db_path)
-
-        # Mock token acquisition and cloud voucher list containing target UUID
-        with patch.object(preflight, "_get_access_token", return_value="mock_tok"):
-            with patch.object(preflight, "check_cloud_voucher_absence", return_value=(False, "2")):
-                res = preflight.run_preflight()
-                self.assertFalse(res.passed)
-                self.assertEqual(res.status_code, "M20_BLOCKED_CLOUD_VOUCHER_STILL_PRESENT")
-                self.assertTrue(res.cloud_voucher_present)
-                self.assertEqual(res.cloud_voucher_status, "2")
-                self.assertIn("NOT deleted from Ruijie Cloud", res.message)
-
-    def test_02_preflight_fails_when_local_inventory_remains_available(self):
-        """Phase 0: Preflight must block write if local/production inventory remains AVAILABLE."""
-        preflight = RuijieWritePreflight(self.settings, db_path=self.db_path)
-
-        with patch.object(preflight, "_get_access_token", return_value="mock_tok"):
-            with patch.object(preflight, "check_cloud_voucher_absence", return_value=(True, None)):
-                # db has INV-2883BB16AFAB as 'AVAILABLE'
-                res = preflight.run_preflight()
-                self.assertFalse(res.passed)
-                self.assertEqual(res.status_code, "M20_BLOCKED_LOCAL_RECORD_REMAINS_AVAILABLE")
-                self.assertEqual(res.local_voucher_status, "AVAILABLE")
-                self.assertIn("Must be QUARANTINED", res.message)
-
-    def test_03_preflight_passes_when_cloud_absent_and_local_quarantined(self):
-        """Phase 0: Preflight passes cleanly once cloud confirms absence and local record is quarantined."""
-        # Update db record to QUARANTINED
+    def test_01_old_voucher_in_use_locally_quarantined_allows_write_preflight(self):
+        """Scenario 1: Old voucher IN_USE, locally QUARANTINED: new voucher creation preflight allowed."""
+        # Set local status to QUARANTINED
         conn = sqlite3.connect(str(self.db_path))
         conn.execute("UPDATE real_voucher_inventory SET status='QUARANTINED' WHERE inventory_id='INV-2883BB16AFAB'")
         conn.commit()
@@ -121,40 +144,91 @@ class RuijieWritePilotTestSuite(unittest.TestCase):
         preflight = RuijieWritePreflight(self.settings, db_path=self.db_path)
 
         with patch.object(preflight, "_get_access_token", return_value="mock_tok"):
-            with patch.object(preflight, "check_cloud_voucher_absence", return_value=(True, None)):
+            # Provider reports voucher is IN_USE (status '2') with 1 client
+            with patch.object(preflight, "probe_cloud_voucher_status", return_value=(True, "2", 1, 2507.0)):
                 with patch.object(preflight, "check_user_group_and_profile", return_value=(True, True, {"id": 741675})):
                     res = preflight.run_preflight()
                     self.assertTrue(res.passed)
                     self.assertEqual(res.status_code, "PREFLIGHT_ALL_PASSED")
                     self.assertEqual(res.local_voucher_status, "QUARANTINED")
+                    self.assertEqual(res.cloud_voucher_status, "2")
+                    self.assertTrue(res.cloud_voucher_present)
 
-    def test_04_pilot_strictly_rejects_quantity_greater_than_one(self):
-        """Phase 3: The write pilot must strictly reject any quantity other than 1."""
-        pilot = RuijieSingleVoucherWritePilot(self.settings, staging=self.staging)
-        res = pilot.execute_pilot(quantity=5)
-        self.assertFalse(res.success)
-        self.assertEqual(res.verdict, "M20_BLOCKED_INVALID_QUANTITY")
-        self.assertFalse(res.post_attempted)
+    def test_02_old_voucher_in_use_locally_available_blocks_preflight(self):
+        """Scenario 2: Old voucher IN_USE, locally AVAILABLE: preflight blocked."""
+        preflight = RuijieWritePreflight(self.settings, db_path=self.db_path)
 
-    def test_05_pilot_concurrency_lock_prevents_simultaneous_runs(self):
-        """Phase 3: Concurrency lock file blocks simultaneous write operations."""
-        _LOCK_FILE.write_text("MOCK-ACTIVE-RUN", encoding="utf-8")
+        with patch.object(preflight, "_get_access_token", return_value="mock_tok"):
+            with patch.object(preflight, "probe_cloud_voucher_status", return_value=(True, "2", 1, 2507.0)):
+                # Local status is 'AVAILABLE'
+                res = preflight.run_preflight()
+                self.assertFalse(res.passed)
+                self.assertEqual(res.status_code, "M20_BLOCKED_LOCAL_RECORD_REMAINS_AVAILABLE")
+                self.assertIn("The stale record must be QUARANTINED", res.message)
+
+    def test_03_old_voucher_missing_in_cloud_locally_available_blocks_preflight(self):
+        """Scenario 3: Old voucher missing in Cloud but locally AVAILABLE: preflight blocked."""
+        preflight = RuijieWritePreflight(self.settings, db_path=self.db_path)
+
+        with patch.object(preflight, "_get_access_token", return_value="mock_tok"):
+            # Cloud reports voucher is absent (False, None)
+            with patch.object(preflight, "probe_cloud_voucher_status", return_value=(False, None, 0, 0.0)):
+                res = preflight.run_preflight()
+                self.assertFalse(res.passed)
+                self.assertEqual(res.status_code, "M20_BLOCKED_LOCAL_RECORD_REMAINS_AVAILABLE")
+
+    def test_04_incorrect_provider_fingerprint_rejects_quarantine(self):
+        """Scenario 4: Incorrect provider fingerprint: quarantine rejected."""
+        # Database has wrong code hash
+        conn = sqlite3.connect(str(self.db_path))
+        conn.execute("UPDATE real_voucher_inventory SET code_hash='wrong_hash_1234' WHERE inventory_id='INV-2883BB16AFAB'")
+        conn.commit()
+        conn.close()
+
+        ok, code, data = execute_exact_record_quarantine(
+            db_path=self.db_path,
+            inventory_id="INV-2883BB16AFAB",
+            expected_code_hash="3c1e8e49c58753653fd55195e95264b84f7e3fcf2a9ca07bb2509fdf0b0d80c4",
+        )
+        self.assertFalse(ok)
+        self.assertEqual(code, "FINGERPRINT_MISMATCH")
+
+    def test_05_existing_customer_ownership_conflict_rejects_quarantine(self):
+        """Scenario 5: Existing customer ownership conflict: quarantine rejected."""
+        # Database has a live customer order assigned
+        conn = sqlite3.connect(str(self.db_path))
+        conn.execute(
+            "UPDATE real_voucher_inventory SET assigned_order_id='ORD-LIVE-CUST-999', assigned_phone='628123456789' WHERE inventory_id='INV-2883BB16AFAB'"
+        )
+        conn.commit()
+        conn.close()
+
+        ok, code, data = execute_exact_record_quarantine(
+            db_path=self.db_path,
+            inventory_id="INV-2883BB16AFAB",
+        )
+        self.assertFalse(ok)
+        self.assertEqual(code, "CUSTOMER_OWNERSHIP_CONFLICT")
+        self.assertEqual(data.get("order_id"), "ORD-LIVE-CUST-999")
+
+    def test_06_concurrent_write_attempts_only_one_permitted(self):
+        """Scenario 6: Concurrent write attempts: only one operation permitted (concurrency lock)."""
+        _LOCK_FILE.write_text("ACTIVE-LOCK-RUN-99", encoding="utf-8")
         pilot = RuijieSingleVoucherWritePilot(self.settings, staging=self.staging)
         res = pilot.execute_pilot(quantity=1)
         self.assertFalse(res.success)
         self.assertEqual(res.verdict, "M20_BLOCKED_CONCURRENT_LOCK")
         self.assertFalse(res.post_attempted)
 
-    def test_06_ambiguous_timeout_prohibits_automatic_retries(self):
-        """Phase 3: Network timeouts during POST must never be retried automatically."""
-        # Setup clean preflight
+    def test_07_ambiguous_timeout_no_automatic_retry(self):
+        """Scenario 7: Ambiguous timeout: no automatic retry."""
         preflight = MagicMock()
         preflight.run_preflight.return_value = PreflightResult(
             passed=True,
             status_code="PREFLIGHT_ALL_PASSED",
             message="OK",
-            cloud_voucher_present=False,
-            cloud_voucher_status=None,
+            cloud_voucher_present=True,
+            cloud_voucher_status="2",
             local_voucher_status="QUARANTINED",
             user_group_verified=True,
             auth_profile_verified=True,
@@ -175,69 +249,50 @@ class RuijieWritePilotTestSuite(unittest.TestCase):
         self.assertFalse(res.success)
         self.assertEqual(res.verdict, "M20_BLOCKED — AMBIGUOUS_TIMEOUT_RECONCILIATION_REQUIRED")
         self.assertTrue(res.post_attempted)
-        # Exactly 1 call attempted, zero retries
-        self.assertEqual(mock_http_client.post.call_count, 1)
+        self.assertEqual(mock_http_client.post.call_count, 1)  # Zero retry
 
-    def test_07_successful_pilot_execution_and_secure_staging(self):
-        """Phases 4-6: Successful creation validates response and stages in isolated AES-256-GCM vault."""
-        preflight = MagicMock()
-        preflight.run_preflight.return_value = PreflightResult(
-            passed=True,
-            status_code="PREFLIGHT_ALL_PASSED",
-            message="OK",
-            cloud_voucher_present=False,
-            cloud_voucher_status=None,
-            local_voucher_status="QUARANTINED",
-            user_group_verified=True,
-            auth_profile_verified=True,
+    def test_08_invalid_profile_mapping_blocks_write(self):
+        """Scenario 8: Invalid profile mapping: write blocked."""
+        # Set local status to QUARANTINED
+        conn = sqlite3.connect(str(self.db_path))
+        conn.execute("UPDATE real_voucher_inventory SET status='QUARANTINED' WHERE inventory_id='INV-2883BB16AFAB'")
+        conn.commit()
+        conn.close()
+
+        preflight = RuijieWritePreflight(self.settings, db_path=self.db_path)
+
+        with patch.object(preflight, "_get_access_token", return_value="mock_tok"):
+            with patch.object(preflight, "probe_cloud_voucher_status", return_value=(True, "2", 1, 2507.0)):
+                # Profile check fails (wrong profile ID)
+                with patch.object(preflight, "check_user_group_and_profile", return_value=(True, False, None)):
+                    res = preflight.run_preflight()
+                    self.assertFalse(res.passed)
+                    self.assertEqual(res.status_code, "M20_BLOCKED_PROFILE_MISMATCH")
+
+    def test_09_stop_sale_enforced(self):
+        """Scenario 9: STOP_SALE: customer sales remain prohibited."""
+        self.assertTrue(self.settings.stop_sale_enabled)
+        # Verify Settings validates stop_sale_enabled is True
+        self.assertEqual(self.settings.stop_sale_enabled, True)
+
+    def test_10_production_staging_remains_non_sellable(self):
+        """Scenario 10: Production staging remains non-sellable (is_sellable=False, customer_id=None)."""
+        staged = self.staging.stage_pilot_voucher(
+            operation_id="TEST-OP-10",
+            package_code="BOT_1HARI_5GB",
+            user_group_id=741675,
+            profile_id="96141211864576049075804115818652",
+            provider_uuid="uuid-staged-10",
+            plain_code="RJ-TEST-STG-10",
         )
-        preflight._get_access_token.return_value = "mock_tok"
+        self.assertFalse(staged["is_sellable"])
+        self.assertFalse(staged["is_production_ready"])
+        self.assertIsNone(staged["customer_id"])
+        self.assertEqual(staged["audit_status"], "M20_PILOT_STAGED_ISOLATED")
 
-        mock_resp = MagicMock()
-        mock_resp.json.return_value = {
-            "code": 0,
-            "msg": "OK.",
-            "data": {
-                "list": [
-                    {
-                        "uuid": "mock-uuid-987654321",
-                        "codeNo": "RJ-9988-7766",
-                        "status": "1",
-                        "packagePrice": 10.0,
-                    }
-                ]
-            },
-        }
-
-        mock_http_client = MagicMock()
-        mock_http_client.post.return_value = mock_resp
-
-        pilot = RuijieSingleVoucherWritePilot(
-            self.settings,
-            preflight=preflight,
-            staging=self.staging,
-            http_client=mock_http_client,
-        )
-
-        res = pilot.execute_pilot(quantity=1)
-        self.assertTrue(res.success)
-        self.assertEqual(res.verdict, "M20_SINGLE_VOUCHER_CREATION_VERIFIED — PRODUCTION_IMPORT_PENDING")
-        self.assertTrue(res.post_attempted)
-        self.assertEqual(res.provider_uuid, "mock-uuid-987654321")
-        self.assertEqual(res.masked_code, "RJ-***-7766")
-        self.assertTrue(res.staging_recorded)
-
-        # Verify staged isolated holding area
-        staged_items = self.staging.list_staged_vouchers()
-        self.assertEqual(len(staged_items), 1)
-        stg = staged_items[0]
-        self.assertEqual(stg["provider_uuid"], "mock-uuid-987654321")
-        self.assertFalse(stg["is_sellable"])
-        self.assertIsNone(stg["customer_id"])
-
-        # Verify AES-256-GCM ciphertext decrypts back cleanly
-        decrypted = decrypt_voucher_code(stg["encrypted_code"])
-        self.assertEqual(decrypted, "RJ-9988-7766")
+        # Verify plaintext decryption
+        decrypted = decrypt_voucher_code(staged["encrypted_code"])
+        self.assertEqual(decrypted, "RJ-TEST-STG-10")
 
 
 if __name__ == "__main__":

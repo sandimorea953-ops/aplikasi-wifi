@@ -1,14 +1,19 @@
-"""Ruijie Cloud Single-Voucher Write Pilot & Controlled Execution Service (M20).
+"""Ruijie Cloud Single-Voucher Write Pilot & Controlled Execution Service (M20 & M20.1).
 
-Safety Guarantees & Constraints:
-- Gated by mandatory inventory preflight (Phase 0).
-- Verifies absence of deleted voucher before authorizing write.
-- Verifies local exclusion/quarantine of stale inventory before write.
-- Strictly enforces quantity = 1 (rejects any batch or multi-voucher generation).
-- Single-voucher pilot operation ID and file lock to prevent concurrent runs.
-- Pre-creation cloud inventory snapshot.
-- Zero automatic retries on ambiguous network/timeout errors.
-- Isolated staging holding area: Encrypted with AES-256-GCM, zero production sellability.
+Safety Guarantees & Corrected Invariants (M20.1):
+- Decoupled Concerns:
+  A. Local Inventory Safety: A used, in-use, or provider-missing voucher MUST NOT be sellable.
+     If an in-use voucher is still AVAILABLE locally, write preflight BLOCKS.
+     Once the in-use voucher is safely QUARANTINED locally, local inventory is secured.
+  B. New Voucher Creation Independence:
+     The presence of an active in-use voucher in Ruijie Cloud hardware DOES NOT block creating
+     a new voucher for a different package (e.g. BOT_1HARI_5GB), provided local inventory is quarantined.
+- Fingerprint verification: Rejects quarantine or preflight if voucher code hash mismatches.
+- Customer ownership checks: Rejects quarantine if active unhandled customer ownership conflict exists.
+- Concurrency file lock: Prevents simultaneous write operations.
+- Single-voucher limit: Strictly enforces quantity == 1.
+- Zero automatic retries: Prohibits retries on ambiguous POST timeouts or transport failures.
+- Isolated staging: Staged in AES-256-GCM encrypted vault with is_sellable=False and zero customer ownership.
 """
 from __future__ import annotations
 
@@ -116,19 +121,19 @@ class RuijieWritePreflight:
                 client.close()
         return None
 
-    def check_cloud_voucher_absence(
+    def probe_cloud_voucher_status(
         self,
         target_uuid: str = "f152e95ddaa841899c59dbb09a5125e3",
         group_id: str = "8141116",
         user_group_id: str = "741679",
         token: str | None = None,
-    ) -> tuple[bool, str | None]:
-        """Queries Ruijie Cloud to verify if the specified voucher UUID is absent.
-        Returns: (is_absent: bool, status_if_present: str | None)
+    ) -> tuple[bool, str | None, int, float]:
+        """Queries Ruijie Cloud to observe current status of the target voucher UUID.
+        Returns: (is_present: bool, status: str | None, current_clients: int, used_quota_mb: float)
         """
         tok = token or self._get_access_token()
         if not tok:
-            return False, "UNKNOWN_AUTH_FAILED"
+            return False, "UNKNOWN_AUTH_FAILED", 0, 0.0
 
         url = f"https://cloud-as.ruijienetworks.com/service/api/open/auth/voucher/getList/{group_id}"
         client = self.http_client or httpx.Client(timeout=15.0)
@@ -140,58 +145,75 @@ class RuijieWritePreflight:
             data = resp.json()
             if data.get("code") != 0:
                 logger.error("Voucher list query failed: %s", data)
-                return False, f"API_ERROR_{data.get('code')}"
+                return False, f"API_ERROR_{data.get('code')}", 0, 0.0
 
             items = data.get("voucherData", {}).get("list") or []
             for v in items:
                 v_uuid = str(v.get("uuid") or v.get("id") or "").lower()
                 if v_uuid == target_uuid.lower():
-                    # Found! It is NOT absent
-                    return False, str(v.get("status"))
-            return True, None
+                    st = str(v.get("status"))
+                    clients = int(v.get("currentClients") or 0)
+                    used_q = float(v.get("usedQuota") or 0.0)
+                    return True, st, clients, used_q
+            return False, None, 0, 0.0
         except Exception as exc:
-            logger.error("Cloud voucher absence probe error: %s", exc)
-            return False, f"PROBE_EXCEPTION_{type(exc).__name__}"
+            logger.error("Cloud voucher probe error: %s", exc)
+            return False, f"PROBE_EXCEPTION_{type(exc).__name__}", 0, 0.0
         finally:
             if client != self.http_client:
                 client.close()
 
-    def check_local_inventory_exclusion(
+    def check_local_inventory_record(
         self,
         target_inventory_id: str = "INV-2883BB16AFAB",
-    ) -> tuple[bool, str | None]:
-        """Checks local/production SQLite database to verify the stale record is excluded from AVAILABLE status.
-        Returns: (is_excluded: bool, current_status: str | None)
-        """
+        expected_code_hash: str | None = "3c1e8e49c58753653fd55195e95264b84f7e3fcf2a9ca07bb2509fdf0b0d80c4",
+    ) -> dict[str, Any]:
+        """Inspects local SQLite vault for target record status, fingerprint, and customer ownership."""
         if not self.db_path.exists():
-            return True, "VAULT_NOT_FOUND"
+            return {"exists": False, "status": "VAULT_NOT_FOUND", "code_hash": None, "has_customer_conflict": False}
 
         try:
             conn = sqlite3.connect(str(self.db_path))
+            conn.row_factory = sqlite3.Row
             c = conn.cursor()
-            # Check real_voucher_inventory if table exists
             tables = [r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()]
             if "real_voucher_inventory" not in tables:
                 conn.close()
-                return True, "TABLE_NOT_FOUND"
+                return {"exists": False, "status": "TABLE_NOT_FOUND", "code_hash": None, "has_customer_conflict": False}
 
             row = c.execute(
-                "SELECT status FROM real_voucher_inventory WHERE inventory_id = ?",
+                "SELECT * FROM real_voucher_inventory WHERE inventory_id = ?",
                 (target_inventory_id,),
             ).fetchone()
             conn.close()
 
             if not row:
-                return True, "NOT_FOUND"
+                return {"exists": False, "status": "NOT_FOUND", "code_hash": None, "has_customer_conflict": False}
 
-            curr_status = row[0]
-            # Must NOT be AVAILABLE or RESERVED. Must be QUARANTINED, EXCLUDED, DELETED, or PURGED.
-            if curr_status in ("AVAILABLE", "RESERVED"):
-                return False, curr_status
-            return True, curr_status
+            curr_status = row["status"]
+            c_hash = row["code_hash"]
+            order_id = row["assigned_order_id"]
+            phone = row["assigned_phone"]
+
+            # Customer conflict check: if order is a live customer order (not a test CAS order)
+            has_conflict = False
+            if order_id and not order_id.startswith("ORD-PILOT-CAS"):
+                has_conflict = True
+
+            hash_matches = (expected_code_hash is None) or (c_hash == expected_code_hash)
+
+            return {
+                "exists": True,
+                "status": curr_status,
+                "code_hash": c_hash,
+                "hash_matches": hash_matches,
+                "assigned_order_id": order_id,
+                "assigned_phone": phone,
+                "has_customer_conflict": has_conflict,
+            }
         except Exception as exc:
-            logger.error("Local inventory exclusion check failed: %s", exc)
-            return False, f"SQL_ERROR_{type(exc).__name__}"
+            logger.error("Local inventory check failed: %s", exc)
+            return {"exists": False, "status": f"SQL_ERROR_{type(exc).__name__}", "code_hash": None, "has_customer_conflict": False}
 
     def check_user_group_and_profile(
         self,
@@ -200,7 +222,7 @@ class RuijieWritePreflight:
         expected_profile_id: str = "96141211864576049075804115818652",
         token: str | None = None,
     ) -> tuple[bool, bool, dict[str, Any] | None]:
-        """Verifies the target BOT_1HARI_5GB user group and auth profile IDs live from Ruijie Cloud."""
+        """Verifies target user group and auth profile IDs live from Ruijie Cloud."""
         tok = token or self._get_access_token()
         if not tok:
             return False, False, None
@@ -231,11 +253,12 @@ class RuijieWritePreflight:
         self,
         target_uuid: str = "f152e95ddaa841899c59dbb09a5125e3",
         target_inventory_id: str = "INV-2883BB16AFAB",
+        expected_code_hash: str = "3c1e8e49c58753653fd55195e95264b84f7e3fcf2a9ca07bb2509fdf0b0d80c4",
         group_id: str = "8141116",
         user_group_id: int = 741675,
         auth_profile_id: str = "96141211864576049075804115818652",
     ) -> PreflightResult:
-        """Executes all Phase 0 inventory safety preflight verifications."""
+        """Executes corrected Phase 0 safety preflight (M20.1)."""
         # 1. Acquire token
         tok = self._get_access_token()
         if not tok:
@@ -250,43 +273,80 @@ class RuijieWritePreflight:
                 auth_profile_verified=False,
             )
 
-        # 2. Check cloud voucher absence
-        is_absent, cloud_status = self.check_cloud_voucher_absence(
+        # 2. Probe Cloud Status of target voucher
+        cloud_present, cloud_st, clients, used_q = self.probe_cloud_voucher_status(
             target_uuid=target_uuid, group_id=group_id, user_group_id="741679", token=tok
         )
-        if not is_absent:
-            return PreflightResult(
-                passed=False,
-                status_code="M20_BLOCKED_CLOUD_VOUCHER_STILL_PRESENT",
-                message=(
-                    f"Mandatory safety gate failed: Stale voucher UUID {target_uuid} was NOT deleted from "
-                    f"Ruijie Cloud (current status={cloud_status}). Real write pilot cannot proceed."
-                ),
-                cloud_voucher_present=True,
-                cloud_voucher_status=cloud_status,
-                local_voucher_status=None,
-                user_group_verified=False,
-                auth_profile_verified=False,
-            )
 
-        # 3. Check local inventory exclusion
-        is_excluded, local_status = self.check_local_inventory_exclusion(target_inventory_id=target_inventory_id)
-        if not is_excluded:
+        # 3. Inspect Local Inventory Safety
+        local_info = self.check_local_inventory_record(
+            target_inventory_id=target_inventory_id,
+            expected_code_hash=expected_code_hash,
+        )
+        local_status = local_info.get("status")
+
+        # Fingerprint mismatch check
+        if local_info.get("exists") and not local_info.get("hash_matches"):
             return PreflightResult(
                 passed=False,
-                status_code="M20_BLOCKED_LOCAL_RECORD_REMAINS_AVAILABLE",
-                message=(
-                    f"Mandatory safety gate failed: Local inventory record {target_inventory_id} remains in "
-                    f"'{local_status}' status. Must be QUARANTINED before write pilot can proceed."
-                ),
-                cloud_voucher_present=False,
-                cloud_voucher_status=cloud_status,
+                status_code="M20_BLOCKED_FINGERPRINT_MISMATCH",
+                message=f"Cryptographic fingerprint mismatch for {target_inventory_id}. Preflight blocked.",
+                cloud_voucher_present=cloud_present,
+                cloud_voucher_status=cloud_st,
                 local_voucher_status=local_status,
                 user_group_verified=False,
                 auth_profile_verified=False,
             )
 
-        # 4. Check target user group and auth profile
+        # Customer ownership conflict check
+        if local_info.get("has_customer_conflict"):
+            return PreflightResult(
+                passed=False,
+                status_code="M20_BLOCKED_CUSTOMER_OWNERSHIP_CONFLICT",
+                message=f"Active customer ownership conflict for {target_inventory_id}. Preflight blocked.",
+                cloud_voucher_present=cloud_present,
+                cloud_voucher_status=cloud_st,
+                local_voucher_status=local_status,
+                user_group_verified=False,
+                auth_profile_verified=False,
+            )
+
+        # Corrected Concern A Check (Local Inventory Safety):
+        # If the voucher is active/in-use in Cloud (or missing from Cloud) AND still AVAILABLE locally -> BLOCK!
+        is_cloud_active_or_missing = (cloud_st == "2") or (not cloud_present)
+        if is_cloud_active_or_missing and local_status == "AVAILABLE":
+            return PreflightResult(
+                passed=False,
+                status_code="M20_BLOCKED_LOCAL_RECORD_REMAINS_AVAILABLE",
+                message=(
+                    f"Mandatory safety gate failed: Target voucher {target_inventory_id} is active/used on "
+                    f"Ruijie Cloud (status='{cloud_st}'), but remains 'AVAILABLE' in local inventory. "
+                    f"The stale record must be QUARANTINED in local database before write pilot can proceed."
+                ),
+                cloud_voucher_present=cloud_present,
+                cloud_voucher_status=cloud_st,
+                local_voucher_status=local_status,
+                user_group_verified=False,
+                auth_profile_verified=False,
+            )
+
+        # If local voucher is RESERVED in pilot test vault (e.g. CAS test) or AVAILABLE on VPS
+        if local_status not in ("QUARANTINED", "EXCLUDED", "DELETED"):
+            return PreflightResult(
+                passed=False,
+                status_code="M20_BLOCKED_STALE_RECORD_NOT_QUARANTINED",
+                message=(
+                    f"Voucher {target_inventory_id} is in status '{local_status}'. It must be explicitly "
+                    f"QUARANTINED before new voucher creation can proceed."
+                ),
+                cloud_voucher_present=cloud_present,
+                cloud_voucher_status=cloud_st,
+                local_voucher_status=local_status,
+                user_group_verified=False,
+                auth_profile_verified=False,
+            )
+
+        # 4. Check target user group and auth profile (BOT_1HARI_5GB)
         ug_ok, profile_ok, _ = self.check_user_group_and_profile(
             group_id=group_id,
             target_user_group_id=user_group_id,
@@ -301,23 +361,102 @@ class RuijieWritePreflight:
                     f"Target user group {user_group_id} or auth profile {auth_profile_id} could not be "
                     f"revalidated live against Ruijie Cloud."
                 ),
-                cloud_voucher_present=False,
-                cloud_voucher_status=cloud_status,
+                cloud_voucher_present=cloud_present,
+                cloud_voucher_status=cloud_st,
                 local_voucher_status=local_status,
                 user_group_verified=ug_ok,
                 auth_profile_verified=profile_ok,
             )
 
+        # Corrected Concern B: If local inventory is safely QUARANTINED, the active presence on cloud does not block!
         return PreflightResult(
             passed=True,
             status_code="PREFLIGHT_ALL_PASSED",
-            message="All inventory safety and profile mapping preflight checks passed cleanly.",
-            cloud_voucher_present=False,
-            cloud_voucher_status=cloud_status,
+            message=(
+                f"All safety preflight checks PASSED. Stale voucher {target_inventory_id} is safely QUARANTINED "
+                f"locally (cloud status='{cloud_st}', clients={clients}). Target profile {auth_profile_id} verified."
+            ),
+            cloud_voucher_present=cloud_present,
+            cloud_voucher_status=cloud_st,
             local_voucher_status=local_status,
             user_group_verified=True,
             auth_profile_verified=True,
         )
+
+
+def execute_exact_record_quarantine(
+    db_path: Path,
+    inventory_id: str = "INV-2883BB16AFAB",
+    expected_code_hash: str = "3c1e8e49c58753653fd55195e95264b84f7e3fcf2a9ca07bb2509fdf0b0d80c4",
+    reason: str = "CLOUD_ALREADY_IN_USE",
+    operator_id: str = "OP-OPERATOR-M20.1-AUTHORIZED",
+) -> tuple[bool, str, dict[str, Any]]:
+    """Performs atomic SQLite quarantine of exact voucher record with strict validation."""
+    if not db_path.exists():
+        return False, "DATABASE_NOT_FOUND", {}
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    conn = sqlite3.connect(str(db_path))
+    conn.row_factory = sqlite3.Row
+    try:
+        c = conn.cursor()
+        # Verify schema
+        tables = [r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()]
+        if "real_voucher_inventory" not in tables or "inventory_audit_ledger" not in tables:
+            conn.close()
+            return False, "REQUIRED_TABLES_MISSING", {}
+
+        row = c.execute("SELECT * FROM real_voucher_inventory WHERE inventory_id = ?", (inventory_id,)).fetchone()
+        if not row:
+            conn.close()
+            return False, "RECORD_NOT_FOUND", {}
+
+        # 1. Fingerprint check
+        if row["code_hash"] != expected_code_hash:
+            conn.close()
+            return False, "FINGERPRINT_MISMATCH", {"expected": expected_code_hash, "found": row["code_hash"]}
+
+        # 2. Ownership conflict check
+        if row["assigned_order_id"] and not row["assigned_order_id"].startswith("ORD-PILOT-CAS"):
+            conn.close()
+            return False, "CUSTOMER_OWNERSHIP_CONFLICT", {"order_id": row["assigned_order_id"]}
+
+        # 3. Already quarantined check
+        if row["status"] == "QUARANTINED":
+            conn.close()
+            return True, "ALREADY_QUARANTINED", dict(row)
+
+        before_st = row["status"]
+        pkg_code = row["package_code"]
+
+        # 4. Atomic transaction
+        c.execute("BEGIN IMMEDIATE;")
+        c.execute("""
+            UPDATE real_voucher_inventory
+            SET status = 'QUARANTINED', notes = 'Quarantined: Cloud voucher in-use on hardware'
+            WHERE inventory_id = ? AND status IN ('AVAILABLE', 'RESERVED')
+        """, (inventory_id,))
+        if c.rowcount != 1:
+            conn.rollback()
+            conn.close()
+            return False, "UPDATE_FAILED_STATUS_NOT_AVAILABLE_OR_RESERVED", {}
+
+        ledger_id = f"LED-{uuid.uuid4().hex[:12].upper()}"
+        c.execute("""
+            INSERT INTO inventory_audit_ledger (
+                ledger_id, inventory_id, package_code, action, before_status, after_status, order_id, operator_id, reason, created_at
+            ) VALUES (?, ?, ?, 'QUARANTINE', ?, 'QUARANTINED', NULL, ?, ?, ?)
+        """, (ledger_id, inventory_id, pkg_code, before_st, operator_id, reason, now_iso))
+        conn.commit()
+
+        updated_row = dict(c.execute("SELECT * FROM real_voucher_inventory WHERE inventory_id = ?", (inventory_id,)).fetchone())
+        conn.close()
+        return True, "QUARANTINE_SUCCESSFUL", updated_row
+    except Exception as exc:
+        conn.rollback()
+        conn.close()
+        logger.error("Quarantine transaction failed: %s", exc)
+        return False, f"EXCEPTION_{type(exc).__name__}", {}
 
 
 class SecureVoucherStaging:
@@ -375,7 +514,7 @@ class SecureVoucherStaging:
 
 
 class RuijieSingleVoucherWritePilot:
-    """Controlled Single-Voucher Write Pilot Orchestrator (Milestone M20)."""
+    """Controlled Single-Voucher Write Pilot Orchestrator (Milestone M20 & M20.1)."""
 
     def __init__(
         self,
@@ -398,7 +537,7 @@ class RuijieSingleVoucherWritePilot:
         group_id: str = "8141116",
         dry_run: bool = False,
     ) -> WritePilotExecutionResult:
-        """Executes the strictly gated M20 write pilot."""
+        """Executes the strictly gated M20 / M20.1 write pilot."""
         operation_id = f"OP-M20-WRITE-PILOT-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:6]}"
 
         # 1. Enforce strict quantity = 1 constraint
@@ -451,7 +590,7 @@ class RuijieSingleVoucherWritePilot:
         if not preflight_res.passed:
             # STOP! Do not proceed to write!
             logger.warning(
-                "M20 Write Pilot BLOCKED by preflight: code=%s message=%s",
+                "Write Pilot BLOCKED by preflight: code=%s message=%s",
                 preflight_res.status_code,
                 preflight_res.message,
             )
