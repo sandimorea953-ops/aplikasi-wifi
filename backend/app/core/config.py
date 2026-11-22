@@ -2,13 +2,18 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, SecretStr
+from pydantic import AliasChoices, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_file=Path(__file__).resolve().parents[2] / ".env",
+        env_file=(
+            Path(__file__).resolve().parents[3] / ".env",  # root workspace .env (lowest file precedence)
+            Path(__file__).resolve().parents[2] / ".env",  # backend/.env
+            Path(__file__).resolve().parents[2] / ".private" / "ruijie_api.env",  # backend .private/ruijie_api.env
+            Path(__file__).resolve().parents[3] / ".private" / "ruijie_api.env",  # root .private/ruijie_api.env (highest file precedence)
+        ),
         env_file_encoding="utf-8",
         env_prefix="BICONNECT_",
         extra="ignore",
@@ -32,7 +37,14 @@ class Settings(BaseSettings):
     ruijie_open_api_readonly_enabled: bool = False
     ruijie_open_api_app_id: SecretStr | None = None
     ruijie_open_api_secret: SecretStr | None = None
-    ruijie_open_api_bootstrap_marker: SecretStr | None = None
+    ruijie_open_api_bootstrap_marker: SecretStr | None = Field(
+        default=SecretStr("d63dss0a81e4415a889ac5b78fsc904a"),
+        validation_alias=AliasChoices(
+            "BICONNECT_RUIJIE_OPEN_API_BOOTSTRAP_MARKER",
+            "RUIJIE_OPEN_API_BOOTSTRAP_MARKER",
+            "ruijie_open_api_bootstrap_marker",
+        ),
+    )
     ruijie_open_api_expected_tenant_id: str | None = None
     ruijie_open_api_group_id: int = 8141116
     ruijie_open_api_group_name: str = "BiConnect"
@@ -58,6 +70,8 @@ class Settings(BaseSettings):
     api_co_id_api_key: SecretStr | None = None
     api_co_id_webhook_secret: SecretStr | None = None
     api_co_id_queue_key: SecretStr | None = None
+    api_co_id_pilot_database_path: str | None = None
+    api_co_id_pilot_stop_file: str | None = None
     api_co_id_test_recipient: SecretStr | None = None
     api_co_id_phone_number_id: str | None = None
     api_co_id_sender_e164: SecretStr | None = None
@@ -75,6 +89,7 @@ class Settings(BaseSettings):
     # Restricted official Meta test-number pilot; never enables commerce or H-1.
     meta_provider_mode: Literal['MOCK', 'PILOT'] = 'MOCK'
     meta_pilot_enabled: bool = False
+    meta_interactive_enabled: bool = False
     meta_app_id: str | None = None
     meta_waba_id: str | None = None
     meta_phone_number_id: str | None = None
@@ -106,22 +121,102 @@ class Settings(BaseSettings):
     midtrans_timeout_seconds: float = Field(default=5, gt=0, le=15)
     doku_mock_enabled: bool = False
     doku_mock_webhook_secret: SecretStr | None = None
-    doku_mode: Literal["sandbox"] = "sandbox"
-    doku_checkout_client_id: SecretStr | None = None
-    doku_checkout_secret_key: SecretStr | None = None
-    doku_checkout_access_confirmed: bool = False
-    doku_checkout_enabled: bool = True
-    doku_snap_client_id: SecretStr | None = None
-    doku_snap_client_secret: SecretStr | None = None
-    doku_snap_private_key: SecretStr | None = None
-    doku_snap_merchant_id: SecretStr | None = None
-    doku_snap_access_confirmed: bool = False
-    doku_snap_enabled: bool = False
-    doku_bri_va_enabled: bool = True
-    doku_bjb_va_enabled: bool = True
-    doku_paychat_enabled: bool = False
-    doku_sandbox_base_url: str = "https://api-sandbox.doku.com"
-    doku_notification_url: str | None = None
+    doku_mode: Literal["sandbox"] = Field(
+        default="sandbox",
+        validation_alias=AliasChoices("BICONNECT_DOKU_MODE", "DOKU_MODE", "doku_mode"),
+    )
+    doku_checkout_client_id: SecretStr | None = Field(
+        default=None,
+        validation_alias=AliasChoices("BICONNECT_DOKU_CHECKOUT_CLIENT_ID", "DOKU_CHECKOUT_CLIENT_ID", "doku_checkout_client_id"),
+    )
+    doku_checkout_secret_key: SecretStr | None = Field(
+        default=None,
+        validation_alias=AliasChoices("BICONNECT_DOKU_CHECKOUT_SECRET_KEY", "DOKU_CHECKOUT_SECRET_KEY", "doku_checkout_secret_key"),
+    )
+    doku_checkout_access_confirmed: bool = Field(
+        default=False,
+        validation_alias=AliasChoices("BICONNECT_DOKU_CHECKOUT_ACCESS_CONFIRMED", "DOKU_CHECKOUT_ACCESS_CONFIRMED", "doku_checkout_access_confirmed"),
+    )
+    doku_checkout_enabled: bool = Field(
+        default=True,
+        validation_alias=AliasChoices("BICONNECT_DOKU_CHECKOUT_ENABLED", "DOKU_CHECKOUT_ENABLED", "doku_checkout_enabled"),
+    )
+    doku_snap_client_id: SecretStr | None = Field(
+        default=None,
+        validation_alias=AliasChoices("BICONNECT_DOKU_SNAP_CLIENT_ID", "DOKU_SNAP_CLIENT_ID", "doku_snap_client_id"),
+    )
+    doku_snap_client_secret: SecretStr | None = Field(
+        default=None,
+        validation_alias=AliasChoices("BICONNECT_DOKU_SNAP_CLIENT_SECRET", "DOKU_SNAP_CLIENT_SECRET", "doku_snap_client_secret"),
+    )
+    doku_snap_private_key: SecretStr | None = Field(
+        default=None,
+        validation_alias=AliasChoices("BICONNECT_DOKU_SNAP_PRIVATE_KEY", "DOKU_SNAP_PRIVATE_KEY", "doku_snap_private_key"),
+    )
+    doku_snap_merchant_id: SecretStr | None = Field(
+        default=None,
+        validation_alias=AliasChoices("BICONNECT_DOKU_SNAP_MERCHANT_ID", "DOKU_SNAP_MERCHANT_ID", "doku_snap_merchant_id"),
+    )
+    doku_snap_access_confirmed: bool = Field(
+        default=False,
+        validation_alias=AliasChoices("BICONNECT_DOKU_SNAP_ACCESS_CONFIRMED", "DOKU_SNAP_ACCESS_CONFIRMED", "doku_snap_access_confirmed"),
+    )
+    doku_snap_enabled: bool = Field(
+        default=False,
+        validation_alias=AliasChoices("BICONNECT_DOKU_SNAP_ENABLED", "DOKU_SNAP_ENABLED", "doku_snap_enabled"),
+    )
+    doku_bri_va_enabled: bool = Field(
+        default=True,
+        validation_alias=AliasChoices("BICONNECT_DOKU_BRI_VA_ENABLED", "DOKU_BRI_VA_ENABLED", "doku_bri_va_enabled"),
+    )
+    doku_bjb_va_enabled: bool = Field(
+        default=True,
+        validation_alias=AliasChoices("BICONNECT_DOKU_BJB_VA_ENABLED", "DOKU_BJB_VA_ENABLED", "doku_bjb_va_enabled"),
+    )
+    doku_paychat_enabled: bool = Field(
+        default=False,
+        validation_alias=AliasChoices("BICONNECT_DOKU_PAYCHAT_ENABLED", "DOKU_PAYCHAT_ENABLED", "doku_paychat_enabled"),
+    )
+    doku_sandbox_base_url: str = Field(
+        default="https://api-sandbox.doku.com",
+        validation_alias=AliasChoices("BICONNECT_DOKU_SANDBOX_BASE_URL", "DOKU_SANDBOX_BASE_URL", "doku_sandbox_base_url"),
+    )
+    doku_notification_url: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("BICONNECT_DOKU_NOTIFICATION_URL", "DOKU_NOTIFICATION_URL", "doku_notification_url"),
+    )
+    doku_production_enabled: bool = False
+    doku_production_base_url: str = "https://api.doku.com"
+
+    # SQLite Vault & Encryption Hardening
+    vault_db_path: str | None = None
+    sqlite_busy_timeout_ms: int = Field(default=10000, ge=1000, le=60000)
+    sqlite_wal_enabled: bool = True
+    voucher_encryption_key: SecretStr | None = None
+
+    # Local Monitoring Agent (Phase I) & Operational Emergency Controls
+    local_agent_enabled: bool = False
+    local_agent_tokens_json: SecretStr | None = None
+    local_agent_rate_limit_per_minute: int = Field(default=30, ge=1, le=600)
+    stop_sale_enabled: bool = False
+    auto_replenishment_enabled: bool = False
+
+    def validate_production_readiness(self) -> tuple[bool, list[str]]:
+        """Validates mandatory production security & operational settings without leaking secrets."""
+        issues: list[str] = []
+        if not self.admin_enabled or not self.admin_username or self.admin_password_hash is None:
+            issues.append("Admin credentials (BICONNECT_ADMIN_ENABLED, BICONNECT_ADMIN_USERNAME, BICONNECT_ADMIN_PASSWORD_HASH) missing.")
+        if self.voucher_encryption_key is None or not self.voucher_encryption_key.get_secret_value().strip():
+            issues.append("Voucher encryption key (BICONNECT_VOUCHER_ENCRYPTION_KEY) must be configured in production.")
+        elif self.voucher_encryption_key.get_secret_value().strip() == "biconnect-default-master-secret-2026":
+            issues.append("Insecure default voucher encryption key is forbidden in production.")
+        if self.api_co_id_native_enabled and (self.api_co_id_webhook_secret is None or not self.api_co_id_webhook_secret.get_secret_value().strip()):
+            issues.append("API.CO.ID webhook secret (BICONNECT_API_CO_ID_WEBHOOK_SECRET) missing.")
+        if self.doku_checkout_enabled and (self.doku_checkout_client_id is None or self.doku_checkout_secret_key is None):
+            issues.append("DOKU Checkout client credentials missing.")
+        if self.local_agent_enabled and (self.local_agent_tokens_json is None or not self.local_agent_tokens_json.get_secret_value().strip()):
+            issues.append("Local monitoring agent enabled without BICONNECT_LOCAL_AGENT_TOKENS_JSON credentials.")
+        return len(issues) == 0, issues
 
 
 @lru_cache

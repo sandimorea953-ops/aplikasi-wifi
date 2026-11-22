@@ -697,3 +697,39 @@ def ruijie_reconciliation_summary(request: Request):
     }
 
 
+@router.get('/replenishment/proposals')
+def replenishment_proposals(request: Request):
+    """Returns automated replenishment proposals across all 10 BOT packages."""
+    from app.services.ruijie_replenishment import RuijieReplenishmentEngine
+    from dataclasses import asdict
+    store = CustomerDataStore()
+    settings = get_settings()
+    engine = RuijieReplenishmentEngine(store=store, settings=settings)
+    proposals = engine.generate_proposals()
+    can_execute, cb_status = engine.circuit_breaker.can_execute()
+    return {
+        "status": "SUCCESS",
+        "circuit_breaker": cb_status,
+        "auto_replenishment_enabled": getattr(settings, "auto_replenishment_enabled", False),
+        "stop_sale_enabled": getattr(settings, "stop_sale_enabled", True),
+        "proposals": [asdict(p) for p in proposals],
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+@router.get('/emergency-stop')
+def get_emergency_stop_status(request: Request):
+    """Returns current emergency stop and sales prohibition status."""
+    settings = get_settings()
+    stop_file = Path("/opt/biconnect/shared/.private/STOP_SALE")
+    stop_file_active = stop_file.exists()
+    return {
+        "stop_sale_enabled": settings.stop_sale_enabled,
+        "stop_file_active": stop_file_active,
+        "sales_permitted": not settings.stop_sale_enabled and not stop_file_active,
+        "status": "STOPPED" if (settings.stop_sale_enabled or stop_file_active) else "OPERATIONAL",
+        "checked_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+
