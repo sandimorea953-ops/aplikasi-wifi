@@ -22,13 +22,13 @@
     "emergency_stop_file_active": true
   },
   "test_metrics": {
-    "unique_automated_pass": 1222,
-    "backend_pass": 947,
+    "unique_automated_pass": 1228,
+    "backend_pass": 953,
     "backend_skip_unconfigured_postgres": 223,
     "backend_fail": 0,
     "backend_error": 0,
-    "backend_total_evaluated": 1170,
-    "backend_total_executed": 947,
+    "backend_total_evaluated": 1176,
+    "backend_total_executed": 953,
     "linux_transaction_pass": 232,
     "admin_unit_pass": 36,
     "whatsapp_unit_pass": 256,
