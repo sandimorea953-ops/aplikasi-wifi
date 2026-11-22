@@ -1,9 +1,9 @@
 {
   "project": "BiConnect",
   "master_directive": "AUTONOMOUS_FINAL_COMPLETION_MASTER_PROMPT_V3",
-  "current_status": "M19_4_CATALOG_AND_PROFILE_VERIFIED — QUARANTINE_APPROVAL_PENDING — WRITE_PILOT_PENDING",
-  "engineering_status": "BICONNECT_ENGINEERING_ACCEPTED — CATALOG_AND_PROFILES_VERIFIED",
-  "updated_at": "2026-11-22T08:15:00Z",
+  "current_status": "M20_BLOCKED \u2014 STALE_PROVIDER_VOUCHER_RECONCILIATION_REQUIRED",
+  "engineering_status": "M20_WRITE_PILOT_ENGINE_VERIFIED \u2014 PHASE_0_PREFLIGHT_INTERCEPT_ACTIVE",
+  "updated_at": "2026-11-22T10:05:00Z",
   "active_production_release": "v2026.11.22-m17.1-20261122T020310Z-ac4feeb9ec",
   "latest_built_release": "v2026.11.22-m17.1-20261122T020310Z-ac4feeb9ec",
   "rollback_production_release": "v2026.11.21-m16.9-20261121T083859Z-99b86e0e48",
@@ -22,13 +22,13 @@
     "emergency_stop_file_active": true
   },
   "test_metrics": {
-    "unique_automated_pass": 1228,
-    "backend_pass": 953,
+    "unique_automated_pass": 1235,
+    "backend_pass": 960,
     "backend_skip_unconfigured_postgres": 223,
     "backend_fail": 0,
     "backend_error": 0,
-    "backend_total_evaluated": 1176,
-    "backend_total_executed": 953,
+    "backend_total_evaluated": 1183,
+    "backend_total_executed": 960,
     "linux_transaction_pass": 232,
     "admin_unit_pass": 36,
     "whatsapp_unit_pass": 256,
@@ -611,7 +611,7 @@
           "status": "COMPLETE"
         },
         "WS22-T07": {
-          "title": "Author M16_8_1_IMPORT_PREFLIGHT_APPROVAL.md and declare M16_8_1_IMPORT_PREFLIGHT_VERIFIED — AWAITING_OPERATOR_APPROVAL",
+          "title": "Author M16_8_1_IMPORT_PREFLIGHT_APPROVAL.md and declare M16_8_1_IMPORT_PREFLIGHT_VERIFIED \u2014 AWAITING_OPERATOR_APPROVAL",
           "status": "COMPLETE"
         }
       }
@@ -932,6 +932,40 @@
         },
         "WS30-T08": {
           "title": "Milestone M20 Write Pilot Approval Manifest (BOT_1HARI_5GB, userGroupId 741675, authProfileId 96141211864576049075804115818652, quantity 1, non-execution guarantee)",
+          "status": "COMPLETE"
+        }
+      }
+    },
+    "WS31_M20_RUIJIE_SINGLE_VOUCHER_WRITE_PILOT": {
+      "name": "M20 Controlled Ruijie Open API Single-Voucher Write Pilot",
+      "status": "BLOCKED_PENDING_OPERATOR_RECONCILIATION",
+      "tasks": {
+        "WS31-T01": {
+          "title": "Phase 0 Mandatory Inventory Safety Preflight (Live check of UUID f152e95ddaa841899c59dbb09a5125e3; detected voucher still active on Cloud)",
+          "status": "COMPLETE"
+        },
+        "WS31-T02": {
+          "title": "Phase 1 OAuth Authentication Verification (code: 0, 30-day token acquired, secrets redacted)",
+          "status": "COMPLETE"
+        },
+        "WS31-T03": {
+          "title": "Phase 2 Authentic Package Profile Verification (BOT_1HARI_5GB, userGroupId 741675, authProfileId 96141211864576049075804115818652, 5GB/1d/1dev/5Mbps)",
+          "status": "COMPLETE"
+        },
+        "WS31-T04": {
+          "title": "Phase 3 Write Operation Safety Controls (ruijie_write_pilot.py, concurrency lock, quantity=1 strict enforcement, zero auto-retry on timeout)",
+          "status": "COMPLETE"
+        },
+        "WS31-T05": {
+          "title": "Phase 6 Secure Isolated Voucher Staging (SecureVoucherStaging, AES-256-GCM encryption, HMAC fingerprint, air-gapped from production)",
+          "status": "COMPLETE"
+        },
+        "WS31-T06": {
+          "title": "Phase 7 Automated Test Suite (test_ruijie_write_pilot.py, 7/7 PASS, preflight gates, lock, timeout, staging)",
+          "status": "COMPLETE"
+        },
+        "WS31-T07": {
+          "title": "Phase 0 Safety Gate Enforcement (Halted POST execution before dispatch; reported M20_BLOCKED; zero cloud writes executed)",
           "status": "COMPLETE"
         }
       }
