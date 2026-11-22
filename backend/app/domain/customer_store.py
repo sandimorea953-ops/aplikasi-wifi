@@ -2293,8 +2293,8 @@ class CustomerDataStore:
             return 0
 
     def get_inventory_summary(self) -> dict[str, dict[str, int]]:
-        from app.domain.packages import PACKAGES
-        summary = {p.code: {"AVAILABLE": 0, "RESERVED": 0, "ASSIGNED": 0, "INVALID": 0} for p in PACKAGES}
+        from app.domain.packages import ALL_PACKAGES
+        summary = {p.code: {"AVAILABLE": 0, "RESERVED": 0, "ASSIGNED": 0, "INVALID": 0, "QUARANTINED": 0} for p in ALL_PACKAGES}
         try:
             with self._get_connection() as conn:
                 rows = conn.execute("""
@@ -2306,11 +2306,45 @@ class CustomerDataStore:
                     code = r["package_code"]
                     stat = r["status"]
                     cnt = r["count"]
-                    if code in summary and stat in summary[code]:
-                        summary[code][stat] = cnt
+                    if code not in summary:
+                        summary[code] = {"AVAILABLE": 0, "RESERVED": 0, "ASSIGNED": 0, "INVALID": 0, "QUARANTINED": 0}
+                    summary[code][stat] = cnt
         except sqlite3.OperationalError:
             pass
         return summary
+
+    def quarantine_inventory_voucher(
+        self,
+        inventory_id: str,
+        reason: str = "CLOUD_ALREADY_IN_USE",
+        operator_id: str = "SYSTEM_AUDIT",
+    ) -> bool:
+        """Quarantines an inventory voucher with audit ledger entry (Fail-closed safety)."""
+        now_iso = datetime.now(timezone.utc).isoformat()
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT status, package_code FROM real_voucher_inventory WHERE inventory_id = ?",
+                (inventory_id,),
+            ).fetchone()
+            if not row:
+                return False
+            before_status = row["status"]
+            pkg_code = row["package_code"]
+            res = conn.execute("""
+                UPDATE real_voucher_inventory
+                SET status = 'QUARANTINED'
+                WHERE inventory_id = ?
+            """, (inventory_id,))
+            if res.rowcount > 0:
+                ledger_id = f"LED-{uuid.uuid4().hex[:12].upper()}"
+                conn.execute("""
+                    INSERT INTO inventory_audit_ledger (
+                        ledger_id, inventory_id, package_code, action,
+                        before_status, after_status, reason, operator_id, created_at
+                    ) VALUES (?, ?, ?, 'QUARANTINE', ?, 'QUARANTINED', ?, ?, ?)
+                """, (ledger_id, inventory_id, pkg_code, before_status, reason, operator_id, now_iso))
+                return True
+            return False
 
     def reserve_inventory_voucher(
         self,

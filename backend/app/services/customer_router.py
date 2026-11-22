@@ -241,13 +241,22 @@ class CustomerSessionRouter:
         store: CustomerDataStore | None = None,
         allow_simulated_payment: bool | None = None,
         settings: Any | None = None,
+        packages: tuple[InternetPackage, ...] | None = None,
+        telemetry_service: Any | None = None,
     ):
-        self.packages = PACKAGES
+        if packages is not None:
+            self.packages = packages
+        elif os.getenv("BICONNECT_CATALOG_MODE", "").upper() == "BOT":
+            from app.domain.packages import BOT_PACKAGES
+            self.packages = BOT_PACKAGES
+        else:
+            self.packages = PACKAGES
         self.recipient = re.sub(r"\D", "", recipient)
         self.max_outbound = max_outbound
         self.unlimited = unlimited
         self.store = store or get_customer_store()
         self.settings = settings or get_settings()
+        self.telemetry_service = telemetry_service
 
         # Strict Security Boundary (P0): In production, simulated payment bypass is FORCIBLY disabled.
         env = os.getenv("BICONNECT_ENVIRONMENT", "").lower() or os.getenv("ENVIRONMENT", "").lower()
@@ -287,6 +296,9 @@ class CustomerSessionRouter:
 
         # 2. Match on text input
         if clean_text:
+            pkg = get_package_by_code(clean_text)
+            if pkg:
+                return pkg
             for p in self.packages:
                 p_code = p.code.lower()
                 if clean_text == p_code:
@@ -421,7 +433,7 @@ class CustomerSessionRouter:
             rows=rows,
             button="Pilih Paket",
             header="Katalog Paket Internet",
-            section_title="Daftar 8 Paket Resmi",
+            section_title="Daftar 8 Paket Resmi" if len(self.packages) == 8 else f"Daftar {len(self.packages)} Paket Resmi",
         )
 
     def get_detail_interactive(self, pkg: InternetPackage) -> dict:
@@ -1148,11 +1160,14 @@ class CustomerSessionRouter:
             dev_str = f" ({p.max_devices} HP)" if p.max_devices > 1 else ""
             lines.append(f"{i}. *{quota_gb} GB / {dur}{dev_str}* ({p.code}) — {price_str}")
 
+        pkg_count = len(self.packages)
+        header = "📦 *Katalog 8 Paket Internet BiConnect:*\n\n" if pkg_count == 8 else f"📦 *Katalog {pkg_count} Paket Internet BiConnect:*\n\n"
+        prompt = "• Balas angka *1* s/d *8* untuk rincian paket.\n" if pkg_count == 8 else f"• Balas angka *1* s/d *{pkg_count}* untuk rincian paket.\n"
         return (
-            "📦 *Katalog 8 Paket Internet BiConnect:*\n\n" +
+            header +
             "\n".join(lines) + "\n\n"
-            "• Balas angka *1* s/d *8* untuk rincian paket.\n"
-            "• Balas *'Menu'* untuk kembali ke menu utama."
+            + prompt
+            + "• Balas *'Menu'* untuk kembali ke menu utama."
         )
 
     def get_detail_text(self, pkg: InternetPackage) -> str:
@@ -1383,6 +1398,13 @@ class CustomerSessionRouter:
         if v:
             quota_gb = v.quota_mb // 1024
             sisa_gb = v.quota_remaining_mb / 1024
+            if self.telemetry_service:
+                try:
+                    t = self.telemetry_service.get_voucher_telemetry(v.code, recipient=self.recipient)
+                    if t and not getattr(t, "is_stale", False) and getattr(t, "remaining_quota_mb", None) is not None:
+                        sisa_gb = t.remaining_quota_mb / 1024
+                except Exception as e:
+                    logger.debug("Telemetry enrichment skipped for voucher: %s", e)
             queued_sec = self._format_queued_renewals_section(v.code)
             return (
                 "📊 *CEK KUOTA & MASA AKTIF VOUCHER*\n\n"

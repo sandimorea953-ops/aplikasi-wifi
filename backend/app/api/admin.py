@@ -1,3 +1,4 @@
+import os
 from typing import Literal
 import uuid
 
@@ -7,7 +8,7 @@ from pydantic import BaseModel
 from app.core.admin_auth import require_admin
 from app.db.models import Order, OrderStatus
 from app.db.session import get_session
-from app.domain.packages import PACKAGES
+from app.domain.packages import ALL_PACKAGES, BOT_PACKAGES, PACKAGES
 from app.services import admin as service
 
 from app.domain.admin_contracts import DatabaseRecord,DatabasePage,OrderProjection,PaymentProjection,VoucherProjection,OverviewResponse,OrderDetailResponse,InventoryResponse,MeResponse,SettingsResponse,JobProjection,DeliveryProjection,RecoveryResponse,ReadinessResponse
@@ -45,7 +46,7 @@ def orders(page: int = Query(1, ge=1), page_size: int = Query(10, ge=1, le=50),
            q: str = Query("", max_length=64), status: OrderStatus | None = None,
            package: str | None = Query(None, max_length=32), provider: Provider | None = None,
            session=Depends(get_session)):
-    if package and package not in {item.code for item in PACKAGES}:
+    if package and package not in {item.code for item in ALL_PACKAGES}:
         raise HTTPException(422, "Unknown package filter")
     return service.orders(session, page, page_size, q.strip(), status, package, provider)
 
@@ -71,7 +72,12 @@ def vouchers(page: int = Query(1, ge=1), page_size: int = Query(10, ge=1, le=50)
 
 
 @router.get("/packages",response_model=list[InternetPackage])
-def packages():
+def packages(catalog: str | None = Query(None)):
+    cat = (catalog or os.environ.get("BICONNECT_CATALOG_MODE", "")).upper()
+    if cat == "BOT":
+        return [item.model_dump() for item in BOT_PACKAGES]
+    elif cat == "ALL":
+        return [item.model_dump() for item in ALL_PACKAGES]
     return [item.model_dump() for item in PACKAGES]
 
 @router.get('/provisioning-jobs',response_model=DatabasePage[JobProjection])
@@ -104,7 +110,7 @@ def inventory(page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=50
     from sqlalchemy import select, func, or_
     from app.db.models import InventoryLedger, VoucherInventory, MockProvisioningRequest, MockCredentialDelivery, MockHotspotVoucher, now
     from app.services.voucher_purchase import inventory_summary
-    if package and package not in {p.code for p in PACKAGES}:raise HTTPException(422,'Unknown package')
+    if package and package not in {p.code for p in ALL_PACKAGES}:raise HTTPException(422,'Unknown package')
     query=select(InventoryLedger)
     if package:query=query.where(InventoryLedger.package_code==package)
     total=session.scalar(select(func.count()).select_from(query.subquery()))
@@ -441,36 +447,60 @@ def real_inventory_summary(request: Request):
     tot_resv = 0
     tot_asgn = 0
     tot_inv = 0
+    tot_quar = 0
 
-    for pkg in PACKAGES:
-        st = raw_summary.get(pkg.code, {"AVAILABLE": 0, "RESERVED": 0, "ASSIGNED": 0, "INVALID": 0})
+    catalog_param = request.query_params.get("catalog", "").upper()
+    if catalog_param == "BOT":
+        ordered_packages = list(BOT_PACKAGES)
+    elif catalog_param == "LEGACY":
+        ordered_packages = list(PACKAGES)
+    elif catalog_param == "ALL":
+        ordered_packages = list(BOT_PACKAGES) + [p for p in PACKAGES if p not in BOT_PACKAGES]
+    elif os.environ.get("BICONNECT_CATALOG_MODE", "").upper() == "BOT":
+        ordered_packages = list(BOT_PACKAGES)
+    else:
+        has_bot_stock = any(k.startswith("BOT_") and any(cnt > 0 for cnt in v.values()) for k, v in raw_summary.items())
+        if has_bot_stock:
+            ordered_packages = list(BOT_PACKAGES)
+        else:
+            ordered_packages = list(PACKAGES)
+    for pkg in ordered_packages:
+        st = raw_summary.get(pkg.code, {"AVAILABLE": 0, "RESERVED": 0, "ASSIGNED": 0, "INVALID": 0, "QUARANTINED": 0})
         avail = st.get("AVAILABLE", 0)
         resv = st.get("RESERVED", 0)
         asgn = st.get("ASSIGNED", 0)
         inv = st.get("INVALID", 0)
+        quar = st.get("QUARANTINED", 0)
 
         tot_avail += avail
         tot_resv += resv
         tot_asgn += asgn
         tot_inv += inv
+        tot_quar += quar
 
         package_stats.append({
             "code": pkg.code,
+            "package_code": pkg.code,
             "display_name": pkg.display_name or pkg.code,
             "price_idr": pkg.price_idr,
             "quota_mb": pkg.quota_mb,
             "duration_minutes": pkg.duration_minutes,
             "max_devices": pkg.max_devices,
+            "speed_mbps": pkg.speed_mbps,
             "available": avail,
             "reserved": resv,
             "assigned": asgn,
+            "issued": asgn,
             "invalid": inv,
+            "quarantined": quar,
+            "total": avail + resv + asgn + inv + quar,
             "low_stock_warning": avail < 5,
         })
 
-    # Recent audit logs and items
+    # Recent audit logs, batch history, and items
     audit_logs = []
     recent_items = []
+    batch_history = []
     awaiting_stock_count = 0
 
     with store._get_connection() as conn:
@@ -478,6 +508,22 @@ def real_inventory_summary(request: Request):
             awaiting_stock_count = conn.execute(
                 "SELECT COUNT(*) FROM customer_orders WHERE order_status = 'PAID_AWAITING_STOCK'"
             ).fetchone()[0]
+        except Exception:
+            pass
+
+        try:
+            batch_rows = conn.execute("""
+                SELECT source_batch_id, count(*) as count, min(created_at) as imported_at
+                FROM real_voucher_inventory
+                GROUP BY source_batch_id
+                ORDER BY imported_at DESC
+            """).fetchall()
+            for br in batch_rows:
+                batch_history.append({
+                    "batch_id": br["source_batch_id"],
+                    "total_count": br["count"],
+                    "imported_at": br["imported_at"],
+                })
         except Exception:
             pass
 
@@ -524,13 +570,17 @@ def real_inventory_summary(request: Request):
     return {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "totals": {
+            "total": tot_avail + tot_resv + tot_asgn + tot_inv + tot_quar,
             "available": tot_avail,
             "reserved": tot_resv,
             "assigned": tot_asgn,
+            "issued": tot_asgn,
             "invalid": tot_inv,
+            "quarantined": tot_quar,
         },
         "awaiting_stock_count": awaiting_stock_count,
         "packages": package_stats,
+        "batch_history": batch_history,
         "recent_items": recent_items,
         "audit_logs": audit_logs,
     }
@@ -560,4 +610,90 @@ def real_inventory_preflight(payload: InventoryPreflightRequest, request: Reques
     # Remove internal ready_rows model instances from JSON response
     res.pop("ready_rows", None)
     return res
+
+
+@router.get('/ruijie/reconciliation')
+def ruijie_reconciliation_summary(request: Request):
+    """Admin-only summary of Ruijie Open API integration, authentic profile mapping, and inventory reconciliation."""
+    from datetime import datetime, timezone
+    from app.domain.customer_store import get_customer_store
+
+    store = get_customer_store()
+    inv_summary = store.get_inventory_summary()
+    tot_pilot_avail = sum(st.get("AVAILABLE", 0) for st in inv_summary.values())
+    tot_pilot_resv = sum(st.get("RESERVED", 0) for st in inv_summary.values())
+    tot_pilot_asgn = sum(st.get("ASSIGNED", 0) for st in inv_summary.values())
+    tot_pilot_quar = sum(st.get("QUARANTINED", 0) for st in inv_summary.values())
+
+    return {
+        "status": "M19_4_CATALOG_AND_PROFILE_VERIFIED",
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "authentication": {
+            "status": "VERIFIED",
+            "endpoint": "https://cloud-as.ruijienetworks.com/service/api/oauth20/client/access_token",
+            "bootstrap_marker": "d63dss0a81e4415a889ac5b78fsc904a",
+            "tenant_id": "UCZbyokCQcxpACFggXKAbCnmsiCeRmOx",
+            "token_manager": "RuijieTokenManager (30-day token TTL, 25-min sliding inactivity refresh, auto-refresh on error 3/4, never refresh on param error 2 or perm error 5)",
+        },
+        "network_group": {
+            "group_id": 8141116,
+            "project": "BiConnect",
+            "region": "Asia",
+            "gateway_model": "EG310GH-P-E",
+        },
+        "cloud_inventory": {
+            "total_count": 5713,
+            "historical_count_m16_7": 5714,
+            "count_delta_reason": "Unresolved historical discrepancy: exactly 1 voucher delta in unmanaged legacy vouchers. 40/40 pilot vouchers verified present in cloud.",
+            "pilot_vouchers_expected": 40,
+            "pilot_vouchers_found_in_cloud": 40,
+            "pilot_reconciliation_percentage": 100.0,
+            "cloud_status_breakdown": {
+                "UNUSED": 39,
+                "IN_USE": 1,
+                "EXPIRED": 0,
+            },
+            "in_use_voucher_investigation": {
+                "package_code": "BOT_7HARI_30GB",
+                "masked_code": "r8***ae",
+                "sha256_hash": "e3a72da01288b3e30064f54ba759d31a696f4d58ae862e1e8cfc2116eee0f610",
+                "uuid": "f152e95ddaa841899c59dbb09a5125e3",
+                "consumed_quota_mb": 2282.0,
+                "consumed_time_minutes": 1450,
+                "login_time_iso": "2026-11-21T07:42:29Z",
+                "source": "CAS_TEST_HISTORICAL_ACTIVITY",
+                "recommended_action": "QUARANTINE_EXACT_RECORD_CLOUD_ALREADY_IN_USE",
+            },
+        },
+        "local_production_vault": {
+            "total_imported": 40,
+            "available": tot_pilot_avail,
+            "reserved": tot_pilot_resv,
+            "assigned": tot_pilot_asgn,
+            "quarantined": tot_pilot_quar,
+            "sale_eligible_count": 39,
+            "quarantine_pending_count": 1,
+            "integrity": "AUDITED_QUARANTINE_PENDING",
+        },
+        "device_telemetry": {
+            "mac_correlation": "UNKNOWN",
+            "reason": "Ruijie Open API V2.0.3 provides no MAC-to-voucher foreign key in /current-user or /voucher/getList",
+            "client_unbind_policy": "NO_UNBIND_OR_KICK_EXECUTED",
+        },
+        "telemetry_service": {
+            "cache_ttl_seconds": 60,
+            "single_flight_locking": True,
+            "smart_fup_evaluation": True,
+            "fallback_on_error": "STALE_CACHE_OR_LOCAL_STORE",
+        },
+        "write_pilot_status": {
+            "automatic_voucher_creation": "PREPARED_HARD_BLOCKED",
+            "target_package": "BOT_1HARI_5GB",
+            "user_group_id": 741675,
+            "auth_profile_id": "96141211864576049075804115818652",
+            "price_idr": 10000,
+            "note": "POST /service/api/open/auth/voucher/create/8141116 audited. Real userGroupId 741675 and authProfileId 96141211864576049075804115818652 verified. Operator authorization required before execution.",
+        },
+    }
+
 

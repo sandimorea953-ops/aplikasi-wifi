@@ -31,6 +31,71 @@ class InventoryStatus(str, Enum):
     RESERVED = "RESERVED"
     ASSIGNED = "ASSIGNED"
     INVALID = "INVALID"
+    QUARANTINED = "QUARANTINED"
+
+
+@dataclass
+class VoucherEligibilityResult:
+    eligible: bool
+    reason: str
+    item_id: str | None = None
+    package_code: str | None = None
+    cloud_status: str | None = None
+
+
+class VoucherEligibilityPolicy:
+    """Fail-closed policy enforcing voucher eligibility before allocation or reservation.
+    
+    A voucher is strictly NOT eligible if:
+    - Status is not AVAILABLE (e.g. QUARANTINED, RESERVED, ASSIGNED, INVALID).
+    - Provider cloud telemetry indicates status is IN_USE (status '2') or EXPIRED (status '3').
+    - Provider cloud telemetry indicates consumed quota (> 0 MB) or consumed time (> 0 min).
+    - Package mapping is missing or unrecognized.
+    - Assigned to an existing customer or order.
+    """
+
+    @staticmethod
+    def evaluate(
+        item: "VoucherInventoryItem",
+        cloud_telemetry: dict[str, Any] | None = None,
+        existing_order_ids: set[str] | None = None,
+    ) -> VoucherEligibilityResult:
+        # 1. Database status check
+        stat = item.status.value if hasattr(item.status, "value") else str(item.status)
+        if stat == InventoryStatus.QUARANTINED.value:
+            return VoucherEligibilityResult(False, "VOUCHER_QUARANTINED", item.inventory_id, item.package_code)
+        if stat != InventoryStatus.AVAILABLE.value:
+            return VoucherEligibilityResult(False, f"STATUS_NOT_AVAILABLE_{stat}", item.inventory_id, item.package_code)
+
+        # 2. Existing order / customer assignment check
+        if item.assigned_order_id or item.assigned_phone:
+            return VoucherEligibilityResult(False, "ALREADY_ASSIGNED_TO_ORDER", item.inventory_id, item.package_code)
+        if existing_order_ids and item.assigned_order_id in existing_order_ids:
+            return VoucherEligibilityResult(False, "CONFLICTING_ORDER_ASSOCIATION", item.inventory_id, item.package_code)
+
+        # 3. Canonical package mapping check
+        pkg = get_package_by_code(item.package_code)
+        if not pkg:
+            return VoucherEligibilityResult(False, "UNRECOGNIZED_PACKAGE_CODE", item.inventory_id, item.package_code)
+
+        # 4. Cloud provider telemetry check (if provided)
+        if cloud_telemetry:
+            c_status = str(cloud_telemetry.get("status", "")).strip()
+            # Ruijie status: '1' is unused, '2' is in-use, '3' is expired
+            if c_status in ("2", "IN_USE"):
+                return VoucherEligibilityResult(False, "CLOUD_ALREADY_IN_USE", item.inventory_id, item.package_code, "IN_USE")
+            if c_status in ("3", "EXPIRED"):
+                return VoucherEligibilityResult(False, "CLOUD_ALREADY_EXPIRED", item.inventory_id, item.package_code, "EXPIRED")
+            
+            used_quota = float(cloud_telemetry.get("usedQuota", 0.0) or cloud_telemetry.get("used_quota_mb", 0.0))
+            if used_quota > 0.0:
+                return VoucherEligibilityResult(False, "CLOUD_QUOTA_CONSUMED", item.inventory_id, item.package_code, c_status)
+            
+            used_time = int(cloud_telemetry.get("usedTime", 0) or cloud_telemetry.get("used_time_minutes", 0))
+            if used_time > 0:
+                return VoucherEligibilityResult(False, "CLOUD_TIME_CONSUMED", item.inventory_id, item.package_code, c_status)
+
+        return VoucherEligibilityResult(True, "ELIGIBLE", item.inventory_id, item.package_code)
 
 
 @dataclass

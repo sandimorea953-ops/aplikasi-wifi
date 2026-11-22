@@ -96,7 +96,124 @@ PACKAGES: tuple[InternetPackage, ...] = (
     ),
 )
 
-PACKAGE_BY_CODE: dict[str, InternetPackage] = {p.code: p for p in PACKAGES}
+BOT_PACKAGES: tuple[InternetPackage, ...] = (
+    InternetPackage(
+        code="BOT_8JAM_2GB",
+        display_name="2 GB · 8 Jam",
+        price_idr=5000,
+        user_group_id=741674,
+        auth_profile_id="32950535561131570729195171460393",
+        quota_mb=2048,
+        duration_minutes=480,
+        max_devices=1,
+        speed_mbps=5,
+    ),
+    InternetPackage(
+        code="BOT_1HARI_5GB",
+        display_name="5 GB · 24 Jam",
+        price_idr=10000,
+        user_group_id=741675,
+        auth_profile_id="96141211864576049075804115818652",
+        quota_mb=5120,
+        duration_minutes=1440,
+        max_devices=1,
+        speed_mbps=5,
+    ),
+    InternetPackage(
+        code="BOT_3HARI_15GB",
+        display_name="15 GB · 3 Hari",
+        price_idr=20000,
+        user_group_id=741676,
+        auth_profile_id="08192626599380983348880610812841",
+        quota_mb=15360,
+        duration_minutes=4320,
+        max_devices=1,
+        speed_mbps=5,
+    ),
+    InternetPackage(
+        code="BOT_7HARI_30GB",
+        display_name="30 GB · 7 Hari",
+        price_idr=30000,
+        user_group_id=741679,
+        auth_profile_id="45472609227312587331892947510437",
+        quota_mb=30720,
+        duration_minutes=10080,
+        max_devices=1,
+        speed_mbps=5,
+    ),
+    InternetPackage(
+        code="BOT_14HARI_50GB",
+        display_name="50 GB · 14 Hari",
+        price_idr=50000,
+        user_group_id=430316,
+        auth_profile_id="07247026058832460718608003352989",
+        quota_mb=51200,
+        duration_minutes=20160,
+        max_devices=1,
+        speed_mbps=5,
+    ),
+    InternetPackage(
+        code="BOT_30HARI_80GB",
+        display_name="80 GB · 30 Hari",
+        price_idr=80000,
+        user_group_id=430305,
+        auth_profile_id="40303967522470421851970081290112",
+        quota_mb=81920,
+        duration_minutes=43200,
+        max_devices=1,
+        speed_mbps=5,
+    ),
+    InternetPackage(
+        code="BOT_30HARI_100GB",
+        display_name="100 GB · 30 Hari",
+        price_idr=100000,
+        user_group_id=430317,
+        auth_profile_id="35474051005060156522593662159232",
+        quota_mb=102400,
+        duration_minutes=43200,
+        max_devices=1,
+        speed_mbps=5,
+    ),
+    InternetPackage(
+        code="BOT_30HARI_150GB_1HP",
+        display_name="150 GB · 1 HP · 30 Hari",
+        price_idr=135000,
+        user_group_id=613337,
+        auth_profile_id="60513786496415563070459272184092",
+        quota_mb=153600,
+        duration_minutes=43200,
+        max_devices=1,
+        speed_mbps=5,
+    ),
+    InternetPackage(
+        code="BOT_2AKUN_150GB",
+        display_name="150 GB · 2 HP · 30 Hari",
+        price_idr=150000,
+        user_group_id=656991,
+        auth_profile_id="99959192905946466810623180274796",
+        quota_mb=153600,
+        duration_minutes=43200,
+        max_devices=2,
+        speed_mbps=5,
+        shared_quota=True,
+    ),
+    InternetPackage(
+        code="BOT_3AKUN_200GB",
+        display_name="200 GB · 3 HP · 30 Hari",
+        price_idr=200000,
+        user_group_id=430320,
+        auth_profile_id="93226783096281228828121093287546",
+        quota_mb=204800,
+        duration_minutes=43200,
+        max_devices=3,
+        speed_mbps=5,
+        shared_quota=True,
+    ),
+)
+
+ALL_PACKAGES: tuple[InternetPackage, ...] = PACKAGES + BOT_PACKAGES
+
+PACKAGE_BY_CODE: dict[str, InternetPackage] = {p.code: p for p in ALL_PACKAGES}
 
 PACKAGE_ALIASES: dict[str, str] = {
     "30HARI_140GB": "30HARI_140GB_2HP",
@@ -117,6 +234,17 @@ PACKAGE_ALIASES: dict[str, str] = {
     "THREE_ACCOUNT": "30HARI_190GB_3HP",
     "140GB_2HP": "30HARI_140GB_2HP",
     "190GB_3HP": "30HARI_190GB_3HP",
+    # BOT Package Aliases
+    "BOT_30HARI_150GB_2HP": "BOT_2AKUN_150GB",
+    "BOT_30HARI_200GB_3HP": "BOT_3AKUN_200GB",
+    "BOT_150GB_2HP": "BOT_2AKUN_150GB",
+    "BOT_200GB_3HP": "BOT_3AKUN_200GB",
+    "2AKUN_150GB": "BOT_2AKUN_150GB",
+    "3AKUN_200GB": "BOT_3AKUN_200GB",
+    "BOT_2AKUN": "BOT_2AKUN_150GB",
+    "BOT_3AKUN": "BOT_3AKUN_200GB",
+    "BOT_150GB": "BOT_30HARI_150GB_1HP",
+    "BOT_200GB": "BOT_3AKUN_200GB",
 }
 
 
@@ -127,9 +255,10 @@ def get_package_by_code(code: str | None) -> InternetPackage | None:
     if clean in PACKAGE_BY_CODE:
         return PACKAGE_BY_CODE[clean]
     if clean in PACKAGE_ALIASES:
-        return PACKAGE_BY_CODE.get(PACKAGE_ALIASES[clean])
+        target = PACKAGE_ALIASES[clean]
+        return PACKAGE_BY_CODE.get(target)
     # Check case-insensitively
-    for p in PACKAGES:
+    for p in ALL_PACKAGES:
         if p.code.upper() == clean:
             return p
     return None

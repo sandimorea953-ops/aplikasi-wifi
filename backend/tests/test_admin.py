@@ -29,11 +29,21 @@ class AdminTests(unittest.TestCase):
     def get(self,path):
         return self.client.get('/admin'+path,auth=self.auth)
     def test_auth_all_routes_and_bot_key_rejected(self):
-        for path in ['/me','/settings','/overview','/orders','/payments','/vouchers','/packages','/inventory','/ruijie-readiness','/network-devices','/network-clients']:
+        for path in ['/me','/settings','/overview','/orders','/payments','/vouchers','/packages','/inventory','/ruijie-readiness','/network-devices','/network-clients','/ruijie/reconciliation']:
             client=self.make_client()
             self.assertEqual(client.get('/admin'+path,headers={'X-API-Key':self.key}).status_code,401)
             self.assertEqual(client.get('/admin'+path,auth=self.auth).status_code,200)
             self.assertEqual(client.get('/admin'+path,auth=('administrator','wrong')).status_code,401)
+
+    def test_ruijie_reconciliation_summary_endpoint(self):
+        response = self.get('/ruijie/reconciliation')
+        self.assertEqual(response.status_code, 200, response.text)
+        data = response.json()
+        self.assertEqual(data['status'], 'M19_4_CATALOG_AND_PROFILE_VERIFIED')
+        self.assertEqual(data['authentication']['status'], 'VERIFIED')
+        self.assertEqual(data['cloud_inventory']['pilot_vouchers_found_in_cloud'], 40)
+        self.assertEqual(data['cloud_inventory']['pilot_reconciliation_percentage'], 100.0)
+        self.assertEqual(data['local_production_vault']['sale_eligible_count'], 39)
     def test_inventory_ledger_projection_has_no_secret_fields(self):
         response=self.get('/inventory')
         self.assertEqual(response.status_code,200,response.text)

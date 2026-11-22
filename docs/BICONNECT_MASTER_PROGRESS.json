@@ -1,13 +1,13 @@
 {
   "project": "BiConnect",
   "master_directive": "AUTONOMOUS_FINAL_COMPLETION_MASTER_PROMPT_V3",
-  "current_status": "M16_2_PRODUCTION_MOCK_DEPLOYED — REAL_INVENTORY_PILOT_PENDING",
-  "engineering_status": "BICONNECT_ENGINEERING_ACCEPTED",
-  "updated_at": "2026-11-19T11:00:00Z",
-  "active_production_release": "v2026.11.19-m16.2-20261119T105801Z-dd50333a47",
-  "latest_built_release": "v2026.11.19-m16.2-20261119T105801Z-dd50333a47",
-  "rollback_production_release": "v2026.11.19-m15.5-20261119T040306Z-f8fb279e88",
-  "active_release_sha256": "1c1fc9ee06981b96741ab79f6a31fec57528462760b362cd5064037e090019c6",
+  "current_status": "M19_4_CATALOG_AND_PROFILE_VERIFIED — QUARANTINE_APPROVAL_PENDING — WRITE_PILOT_PENDING",
+  "engineering_status": "BICONNECT_ENGINEERING_ACCEPTED — CATALOG_AND_PROFILES_VERIFIED",
+  "updated_at": "2026-11-22T08:15:00Z",
+  "active_production_release": "v2026.11.22-m17.1-20261122T020310Z-ac4feeb9ec",
+  "latest_built_release": "v2026.11.22-m17.1-20261122T020310Z-ac4feeb9ec",
+  "rollback_production_release": "v2026.11.21-m16.9-20261121T083859Z-99b86e0e48",
+  "active_release_sha256": "3f3b2a8aa35e952bcca90006c67758b2b9def25c023b7750536e9a9ab94231f8",
   "active_release_file_count": 166,
   "safety_boundaries": {
     "stop_sale_enabled": true,
@@ -22,13 +22,16 @@
     "emergency_stop_file_active": true
   },
   "test_metrics": {
-    "unique_automated_pass": 1196,
-    "backend_pass": 929,
-    "backend_skip_unconfigured_postgres": 222,
+    "unique_automated_pass": 1222,
+    "backend_pass": 947,
+    "backend_skip_unconfigured_postgres": 223,
     "backend_fail": 0,
     "backend_error": 0,
+    "backend_total_evaluated": 1170,
+    "backend_total_executed": 947,
     "linux_transaction_pass": 232,
-    "admin_unit_pass": 35,
+    "admin_unit_pass": 36,
+    "whatsapp_unit_pass": 256,
     "playwright_browser_pass": 72
   },
   "workstreams": {
@@ -36,157 +39,901 @@
       "name": "M15.5 Release Build, Reconciliation & Safe VPS Deployment",
       "status": "COMPLETE",
       "tasks": {
-        "WS01-T01": {"title": "Verify artifact extraction & verify_release_manifest.py clean run (165 files)", "status": "COMPLETE"},
-        "WS01-T02": {"title": "Create consistent dual-database online backup on VPS (customer_vault & api_co_id_pilot)", "status": "COMPLETE"},
-        "WS01-T03": {"title": "Deploy M15.5 artifact to VPS in safe MOCK mode with atomic link", "status": "COMPLETE"},
-        "WS01-T04": {"title": "Post-deploy health, heartbeat, SQLite & Nginx verification", "status": "COMPLETE"}
+        "WS01-T01": {
+          "title": "Verify artifact extraction & verify_release_manifest.py clean run (165 files)",
+          "status": "COMPLETE"
+        },
+        "WS01-T02": {
+          "title": "Create consistent dual-database online backup on VPS (customer_vault & api_co_id_pilot)",
+          "status": "COMPLETE"
+        },
+        "WS01-T03": {
+          "title": "Deploy M15.5 artifact to VPS in safe MOCK mode with atomic link",
+          "status": "COMPLETE"
+        },
+        "WS01-T04": {
+          "title": "Post-deploy health, heartbeat, SQLite & Nginx verification",
+          "status": "COMPLETE"
+        }
       }
     },
     "WS02_RUIJIE_INTEGRATION": {
       "name": "Ruijie Cloud Integration & Stock Manager",
       "status": "COMPLETE",
       "tasks": {
-        "WS02-T01": {"title": "Inspect Ruijie credentials, OAuth Code 5 status (RUIJIE_BLOCKED_ROOT_CAUSE_UNCONFIRMED - Ticket CS261024-0020)", "status": "COMPLETE"},
-        "WS02-T02": {"title": "Implement canonical voucher lifecycle states & stock manager", "status": "COMPLETE"},
-        "WS02-T03": {"title": "Implement idempotent voucher reservation & issuance with recovery", "status": "COMPLETE"},
-        "WS02-T04": {"title": "Implement device unbind & masked MAC inspection", "status": "COMPLETE"}
+        "WS02-T01": {
+          "title": "Inspect Ruijie credentials, OAuth Code 5 status (RUIJIE_BLOCKED_ROOT_CAUSE_UNCONFIRMED - Ticket CS261024-0020)",
+          "status": "COMPLETE"
+        },
+        "WS02-T02": {
+          "title": "Implement canonical voucher lifecycle states & stock manager",
+          "status": "COMPLETE"
+        },
+        "WS02-T03": {
+          "title": "Implement idempotent voucher reservation & issuance with recovery",
+          "status": "COMPLETE"
+        },
+        "WS02-T04": {
+          "title": "Implement device unbind & masked MAC inspection",
+          "status": "COMPLETE"
+        }
       }
     },
     "WS03_SMART_FUP_INTEGRATION": {
       "name": "Smart FUP Integration Baseline",
       "status": "COMPLETE",
       "tasks": {
-        "WS03-T01": {"title": "Discover Ruijie FUP policies and gateway compatibility (ReyeeOS 2.430.1.2128)", "status": "COMPLETE"},
-        "WS03-T02": {"title": "Implement normalized FUP status service (NORMAL, FUP_ACTIVE, QUOTA_EXHAUSTED, EXPIRED, UNKNOWN)", "status": "COMPLETE"},
-        "WS03-T03": {"title": "Implement customer quota and reminder notifications model", "status": "COMPLETE"}
+        "WS03-T01": {
+          "title": "Discover Ruijie FUP policies and gateway compatibility (ReyeeOS 2.430.1.2128)",
+          "status": "COMPLETE"
+        },
+        "WS03-T02": {
+          "title": "Implement normalized FUP status service (NORMAL, FUP_ACTIVE, QUOTA_EXHAUSTED, EXPIRED, UNKNOWN)",
+          "status": "COMPLETE"
+        },
+        "WS03-T03": {
+          "title": "Implement customer quota and reminder notifications model",
+          "status": "COMPLETE"
+        }
       }
     },
     "WS04_PAYMENT_GATEWAY_INTEGRATION": {
       "name": "Complete Payment Gateway Integration",
-      "status": "COMPLETE",
+      "status": "DEFERRED_BY_OPERATOR",
       "tasks": {
-        "WS04-T01": {"title": "DOKU sandbox preflight & live checkout API verification (HTTP 200)", "status": "COMPLETE"},
-        "WS04-T02": {"title": "Harden raw body signature verification and callback idempotency", "status": "COMPLETE"},
-        "WS04-T03": {"title": "Implement full QRIS lifecycle, expiry & payment reconciliation", "status": "COMPLETE"}
-      }
+        "WS04-T01": {
+          "title": "DOKU sandbox preflight & live checkout API verification (HTTP 200)",
+          "status": "COMPLETE"
+        },
+        "WS04-T02": {
+          "title": "Harden raw body signature verification and callback idempotency",
+          "status": "COMPLETE"
+        },
+        "WS04-T03": {
+          "title": "Implement full QRIS lifecycle, expiry & payment reconciliation",
+          "status": "COMPLETE"
+        }
+      },
+      "notes": "Operator deferred live DOKU development and activation in M19. Existing sandbox and adapter code preserved."
     },
     "WS05_BUSINESS_AUTOMATION": {
       "name": "End-to-End Business Automation & Customer Router Fix",
       "status": "COMPLETE",
       "tasks": {
-        "WS05-T01": {"title": "Canonical order state machine & transaction safety", "status": "COMPLETE"},
-        "WS05-T02": {"title": "CustomerSessionRouter order status protection bug fix & regression tests", "status": "COMPLETE"},
-        "WS05-T03": {"title": "Payment-to-voucher issuance worker guarantees & duplicate mitigation", "status": "COMPLETE"}
+        "WS05-T01": {
+          "title": "Canonical order state machine & transaction safety",
+          "status": "COMPLETE"
+        },
+        "WS05-T02": {
+          "title": "CustomerSessionRouter order status protection bug fix & regression tests",
+          "status": "COMPLETE"
+        },
+        "WS05-T03": {
+          "title": "Payment-to-voucher issuance worker guarantees & duplicate mitigation",
+          "status": "COMPLETE"
+        }
       }
     },
     "WS06_WHATSAPP_EXPERIENCE": {
       "name": "Complete WhatsApp Customer Experience",
       "status": "COMPLETE",
       "tasks": {
-        "WS06-T01": {"title": "Audit all 8 interactive customer menus & fallback text", "status": "COMPLETE"},
-        "WS06-T02": {"title": "Native interactive list/button flows & repetition defense", "status": "COMPLETE"},
-        "WS06-T03": {"title": "Delivery status tracking (ACCEPTED -> DELIVERED) separation", "status": "COMPLETE"}
+        "WS06-T01": {
+          "title": "Audit all 8 interactive customer menus & fallback text",
+          "status": "COMPLETE"
+        },
+        "WS06-T02": {
+          "title": "Native interactive list/button flows & repetition defense",
+          "status": "COMPLETE"
+        },
+        "WS06-T03": {
+          "title": "Delivery status tracking (ACCEPTED -> DELIVERED) separation",
+          "status": "COMPLETE"
+        }
       }
     },
     "WS07_ADMIN_DASHBOARD": {
       "name": "Admin Dashboard & Control Center",
       "status": "COMPLETE",
       "tasks": {
-        "WS07-T01": {"title": "Dashboard unit tests (35 PASS) & Vite production build verification", "status": "COMPLETE"},
-        "WS07-T02": {"title": "Playwright cross-browser acceptance suite (72 PASS across Edge desktop, mobile, tablet)", "status": "COMPLETE"},
-        "WS07-T03": {"title": "Emergency controls & kill-switch UI", "status": "COMPLETE"}
+        "WS07-T01": {
+          "title": "Dashboard unit tests (35 PASS) & Vite production build verification",
+          "status": "COMPLETE"
+        },
+        "WS07-T02": {
+          "title": "Playwright cross-browser acceptance suite (72 PASS across Edge desktop, mobile, tablet)",
+          "status": "COMPLETE"
+        },
+        "WS07-T03": {
+          "title": "Emergency controls & kill-switch UI",
+          "status": "COMPLETE"
+        }
       }
     },
     "WS08_INFRASTRUCTURE_HARDENING": {
       "name": "Production Infrastructure Hardening",
       "status": "COMPLETE",
       "tasks": {
-        "WS08-T01": {"title": "Systemd unit hardening & resource limits on VPS", "status": "COMPLETE"},
-        "WS08-T02": {"title": "Nginx security headers, rate limiting & Cloudflare tunnel verification", "status": "COMPLETE"},
-        "WS08-T03": {"title": "Dual database backup cron job installed & logrotate hygiene", "status": "COMPLETE"}
+        "WS08-T01": {
+          "title": "Systemd unit hardening & resource limits on VPS",
+          "status": "COMPLETE"
+        },
+        "WS08-T02": {
+          "title": "Nginx security headers, rate limiting & Cloudflare tunnel verification",
+          "status": "COMPLETE"
+        },
+        "WS08-T03": {
+          "title": "Dual database backup cron job installed & logrotate hygiene",
+          "status": "COMPLETE"
+        }
       }
     },
     "WS09_CYBERSECURITY": {
       "name": "Comprehensive Cybersecurity Review & Defense",
       "status": "COMPLETE",
       "tasks": {
-        "WS09-T01": {"title": "Zero plaintext credentials & AES-256-GCM vault audit", "status": "COMPLETE"},
-        "WS09-T02": {"title": "HMAC-SHA256 timing attack & webhook verification audit", "status": "COMPLETE"},
-        "WS09-T03": {"title": "OriginBoundaryMiddleware Host/header spoofing defense", "status": "COMPLETE"}
+        "WS09-T01": {
+          "title": "Zero plaintext credentials & AES-256-GCM vault audit",
+          "status": "COMPLETE"
+        },
+        "WS09-T02": {
+          "title": "HMAC-SHA256 timing attack & webhook verification audit",
+          "status": "COMPLETE"
+        },
+        "WS09-T03": {
+          "title": "OriginBoundaryMiddleware Host/header spoofing defense",
+          "status": "COMPLETE"
+        }
       }
     },
     "WS10_DATABASE_ENGINEERING": {
       "name": "Database Architecture & Optimization",
       "status": "COMPLETE",
       "tasks": {
-        "WS10-T01": {"title": "SQLite WAL mode, foreign keys & busy_timeout verification", "status": "COMPLETE"},
-        "WS10-T02": {"title": "Alembic migrations 0001-0014 schema consistency", "status": "COMPLETE"},
-        "WS10-T03": {"title": "Isolated test vault isolation and zero production leakage", "status": "COMPLETE"}
+        "WS10-T01": {
+          "title": "SQLite WAL mode, foreign keys & busy_timeout verification",
+          "status": "COMPLETE"
+        },
+        "WS10-T02": {
+          "title": "Alembic migrations 0001-0014 schema consistency",
+          "status": "COMPLETE"
+        },
+        "WS10-T03": {
+          "title": "Isolated test vault isolation and zero production leakage",
+          "status": "COMPLETE"
+        }
       }
     },
     "WS11_DISASTER_RECOVERY": {
       "name": "Disaster Recovery & High Availability",
       "status": "COMPLETE",
       "tasks": {
-        "WS11-T01": {"title": "Automated online SQLite backup execution on VPS (both databases)", "status": "COMPLETE"},
-        "WS11-T02": {"title": "Isolated restore drill & PRAGMA integrity_check validation (PASS)", "status": "COMPLETE"},
-        "WS11-T03": {"title": "Rollback release v2026.11.15-m15.4 verified with 0 manifest errors", "status": "COMPLETE"}
+        "WS11-T01": {
+          "title": "Automated online SQLite backup execution on VPS (both databases)",
+          "status": "COMPLETE"
+        },
+        "WS11-T02": {
+          "title": "Isolated restore drill & PRAGMA integrity_check validation (PASS)",
+          "status": "COMPLETE"
+        },
+        "WS11-T03": {
+          "title": "Rollback release v2026.11.15-m15.4 verified with 0 manifest errors",
+          "status": "COMPLETE"
+        }
       }
     },
     "WS12_TEST_AUTOMATION": {
       "name": "Comprehensive Automated Testing",
       "status": "COMPLETE",
       "tasks": {
-        "WS12-T01": {"title": "Master backend regression suite: 901 PASS, 0 FAIL, 222 SKIP", "status": "COMPLETE"},
-        "WS12-T02": {"title": "Linux deployment transaction suite: 232 PASS, 0 FAIL", "status": "COMPLETE"},
-        "WS12-T03": {"title": "Frontend unit test suite: 35 PASS, 0 FAIL", "status": "COMPLETE"},
-        "WS12-T04": {"title": "Permanent complete business E2E acceptance suite: 1 PASS (13-stage journey)", "status": "COMPLETE"}
+        "WS12-T01": {
+          "title": "Master backend regression suite: 901 PASS, 0 FAIL, 222 SKIP",
+          "status": "COMPLETE"
+        },
+        "WS12-T02": {
+          "title": "Linux deployment transaction suite: 232 PASS, 0 FAIL",
+          "status": "COMPLETE"
+        },
+        "WS12-T03": {
+          "title": "Frontend unit test suite: 35 PASS, 0 FAIL",
+          "status": "COMPLETE"
+        },
+        "WS12-T04": {
+          "title": "Permanent complete business E2E acceptance suite: 1 PASS (13-stage journey)",
+          "status": "COMPLETE"
+        }
       }
     },
     "WS13_DOCUMENTATION": {
       "name": "Master Technical Documentation Suite",
       "status": "COMPLETE",
       "tasks": {
-        "WS13-T01": {"title": "Author BICONNECT_ARCHITECTURE.md & DATABASE_SCHEMA.md", "status": "COMPLETE"},
-        "WS13-T02": {"title": "Author BICONNECT_API_REFERENCE.md & PAYMENT_INTEGRATION.md", "status": "COMPLETE"},
-        "WS13-T03": {"title": "Author CUSTOMER_USER_GUIDE.md & ADMIN_USER_GUIDE.md", "status": "COMPLETE"},
-        "WS13-T04": {"title": "Author RUIJIE_INTEGRATION.md & SMART_FUP.md", "status": "COMPLETE"},
-        "WS13-T05": {"title": "Author PRODUCTION_ACTIVATION_PLAYBOOK.md & FINAL_HANDOVER.md", "status": "COMPLETE"}
+        "WS13-T01": {
+          "title": "Author BICONNECT_ARCHITECTURE.md & DATABASE_SCHEMA.md",
+          "status": "COMPLETE"
+        },
+        "WS13-T02": {
+          "title": "Author BICONNECT_API_REFERENCE.md & PAYMENT_INTEGRATION.md",
+          "status": "COMPLETE"
+        },
+        "WS13-T03": {
+          "title": "Author CUSTOMER_USER_GUIDE.md & ADMIN_USER_GUIDE.md",
+          "status": "COMPLETE"
+        },
+        "WS13-T04": {
+          "title": "Author RUIJIE_INTEGRATION.md & SMART_FUP.md",
+          "status": "COMPLETE"
+        },
+        "WS13-T05": {
+          "title": "Author PRODUCTION_ACTIVATION_PLAYBOOK.md & FINAL_HANDOVER.md",
+          "status": "COMPLETE"
+        }
       }
     },
     "WS14_EXTERNAL_BLOCKERS": {
       "name": "External Provider Blockers Tracking",
       "status": "COMPLETE",
       "tasks": {
-        "WS14-T01": {"title": "BLK-01 Meta WABA 131031 resolution procedure documented", "status": "COMPLETE"},
-        "WS14-T02": {"title": "BLK-02 Ruijie OAuth Code 5 status updated (RUIJIE_BLOCKED_ROOT_CAUSE_UNCONFIRMED - Ticket CS261024-0020)", "status": "COMPLETE"},
-        "WS14-T03": {"title": "BLK-03 DOKU merchant production onboarding documented", "status": "COMPLETE"},
-        "WS14-T04": {"title": "BLK-04 API.CO.ID master key rotation documented", "status": "COMPLETE"}
+        "WS14-T01": {
+          "title": "BLK-01 Meta WABA 131031 resolution procedure documented",
+          "status": "COMPLETE"
+        },
+        "WS14-T02": {
+          "title": "BLK-02 Ruijie OAuth Code 5 status updated (RUIJIE_BLOCKED_ROOT_CAUSE_UNCONFIRMED - Ticket CS261024-0020)",
+          "status": "COMPLETE"
+        },
+        "WS14-T03": {
+          "title": "BLK-03 DOKU merchant production onboarding documented",
+          "status": "COMPLETE"
+        },
+        "WS14-T04": {
+          "title": "BLK-04 API.CO.ID master key rotation documented",
+          "status": "COMPLETE"
+        }
       }
     },
     "WS15_FINAL_HANDOVER": {
       "name": "Final Handover & Autonomous Completion",
       "status": "COMPLETE",
       "tasks": {
-        "WS15-T01": {"title": "Verify active VPS release matches latest release build (v2026.11.19-m15.5)", "status": "COMPLETE"},
-        "WS15-T02": {"title": "Verify worker heartbeat, health, readiness on live VPS", "status": "COMPLETE"},
-        "WS15-T03": {"title": "Publish master executive handover sign-off report", "status": "COMPLETE"}
+        "WS15-T01": {
+          "title": "Verify active VPS release matches latest release build (v2026.11.19-m15.5)",
+          "status": "COMPLETE"
+        },
+        "WS15-T02": {
+          "title": "Verify worker heartbeat, health, readiness on live VPS",
+          "status": "COMPLETE"
+        },
+        "WS15-T03": {
+          "title": "Publish master executive handover sign-off report",
+          "status": "COMPLETE"
+        }
       }
     },
     "WS16_REAL_INVENTORY_ACCEPTANCE": {
       "name": "M16.2 Real Inventory Acceptance & Safe Production Deployment",
       "status": "COMPLETE",
       "tasks": {
-        "WS16-T01": {"title": "Enforce atomic stock reservation before payment checkout under concurrency", "status": "COMPLETE"},
-        "WS16-T02": {"title": "Map all 8 canonical packages for physical import (OneAccount/TwoAccount/ThreeAccount semantics)", "status": "COMPLETE"},
-        "WS16-T03": {"title": "Enforce invariant: inventory linked to paid/fulfilled orders is never released", "status": "COMPLETE"},
-        "WS16-T04": {"title": "Implement late payment recovery (re-reserve or PAID_AWAITING_STOCK) & duplicate callback idempotency", "status": "COMPLETE"},
-        "WS16-T05": {"title": "Implement background stale reservation cleanup (release_stale_reservations) & process restart recovery", "status": "COMPLETE"},
-        "WS16-T06": {"title": "Harden zero credential leakage across import errors, audit ledger, and CLI tooling", "status": "COMPLETE"},
-        "WS16-T07": {"title": "Enforce truthful customer information (purchased vs remaining, activation on login, masked devices)", "status": "COMPLETE"},
-        "WS16-T08": {"title": "Add admin REST endpoints /admin/real-inventory and /admin/real-inventory/preflight", "status": "COMPLETE"},
-        "WS16-T09": {"title": "Author dedicated test suite test_m16_2_inventory_acceptance.py (10 PASS)", "status": "COMPLETE"},
-        "WS16-T10": {"title": "Build atomic release v2026.11.19-m16.2 and deploy to VPS with online backup & health verification", "status": "COMPLETE"}
+        "WS16-T01": {
+          "title": "Enforce atomic stock reservation before payment checkout under concurrency",
+          "status": "COMPLETE"
+        },
+        "WS16-T02": {
+          "title": "Map all 8 canonical packages for physical import (OneAccount/TwoAccount/ThreeAccount semantics)",
+          "status": "COMPLETE"
+        },
+        "WS16-T03": {
+          "title": "Enforce invariant: inventory linked to paid/fulfilled orders is never released",
+          "status": "COMPLETE"
+        },
+        "WS16-T04": {
+          "title": "Implement late payment recovery (re-reserve or PAID_AWAITING_STOCK) & duplicate callback idempotency",
+          "status": "COMPLETE"
+        },
+        "WS16-T05": {
+          "title": "Implement background stale reservation cleanup (release_stale_reservations) & process restart recovery",
+          "status": "COMPLETE"
+        },
+        "WS16-T06": {
+          "title": "Harden zero credential leakage across import errors, audit ledger, and CLI tooling",
+          "status": "COMPLETE"
+        },
+        "WS16-T07": {
+          "title": "Enforce truthful customer information (purchased vs remaining, activation on login, masked devices)",
+          "status": "COMPLETE"
+        },
+        "WS16-T08": {
+          "title": "Add admin REST endpoints /admin/real-inventory and /admin/real-inventory/preflight",
+          "status": "COMPLETE"
+        },
+        "WS16-T09": {
+          "title": "Author dedicated test suite test_m16_2_inventory_acceptance.py (10 PASS)",
+          "status": "COMPLETE"
+        },
+        "WS16-T10": {
+          "title": "Build atomic release v2026.11.19-m16.2 and deploy to VPS with online backup & health verification",
+          "status": "COMPLETE"
+        }
+      }
+    },
+    "WS17_RUIJIE_BOT_USER_GROUPS": {
+      "name": "M16.4 Ruijie Cloud Bot User Group Automated Provisioning",
+      "status": "PARTIAL_BLOCKED_PLATFORM_LIMIT",
+      "tasks": {
+        "WS17-T01": {
+          "title": "Verify CDP connection to dedicated Chrome profile (127.0.0.1:9222) and audit existing 16 groups",
+          "status": "COMPLETE"
+        },
+        "WS17-T02": {
+          "title": "Confirm 'Harga' field unit represents thousands of IDR (k IDR: 5, 10, 20, 30, 50, 80, 100, 135, 150, 200)",
+          "status": "COMPLETE"
+        },
+        "WS17-T03": {
+          "title": "Create & verify BOT_8JAM_2GB (2 GB, 8h, 1 dev, 5M/5M, 5k IDR)",
+          "status": "COMPLETE"
+        },
+        "WS17-T04": {
+          "title": "Create & verify BOT_1HARI_5GB (5 GB, 24h, 1 dev, 5M/5M, 10k IDR)",
+          "status": "COMPLETE"
+        },
+        "WS17-T05": {
+          "title": "Create & verify BOT_3HARI_15GB (15 GB, 3d, 1 dev, 5M/5M, 20k IDR)",
+          "status": "COMPLETE"
+        },
+        "WS17-T06": {
+          "title": "Create & verify BOT_7HARI_30GB (30 GB, 7d, 1 dev, 5M/5M, 30k IDR)",
+          "status": "COMPLETE"
+        },
+        "WS17-T07": {
+          "title": "Identify Ruijie Cloud 20 User Groups platform hard limit ceiling (20/20 reached)",
+          "status": "COMPLETE"
+        },
+        "WS17-T08": {
+          "title": "Audit BLOCKED groups (BOT_14HARI_50GB through BOT_30HARI_200GB_3HP) & document operator decommissioning options",
+          "status": "COMPLETE"
+        }
+      }
+    },
+    "WS18_RUIJIE_BOT_GROUP_VERIFICATION": {
+      "name": "M16.5 Ruijie Cloud Bot User Group Read-Only Verification",
+      "status": "PARTIAL_DISCREPANCIES_DETECTED",
+      "tasks": {
+        "WS18-T01": {
+          "title": "Perform strictly read-only inspection of all 10 BOT user groups via dedicated Chrome CDP session",
+          "status": "COMPLETE"
+        },
+        "WS18-T02": {
+          "title": "Verify total group count (19 active groups, 1 slot under 20-group platform limit)",
+          "status": "COMPLETE"
+        },
+        "WS18-T03": {
+          "title": "Verify parameters for BOT_8JAM_2GB, BOT_1HARI_5GB, BOT_3HARI_15GB, BOT_7HARI_30GB, BOT_14HARI_50GB, BOT_30HARI_150GB_1HP (6 MATCH)",
+          "status": "COMPLETE"
+        },
+        "WS18-T04": {
+          "title": "Identify discrepancies: BOT_30HARI_80GB (Price 100k vs 80k) & BOT_30HARI_100GB (Duration 1minggu vs 30 Hari)",
+          "status": "COMPLETE"
+        },
+        "WS18-T05": {
+          "title": "Identify naming aliases: BOT_2AKUN_150GB and BOT_3AKUN_200GB (parameters match 2HP and 3HP packages)",
+          "status": "COMPLETE"
+        },
+        "WS18-T06": {
+          "title": "Audit legacy groups: 9 retained legacy groups and 7 decommissioned/replaced groups verified",
+          "status": "COMPLETE"
+        },
+        "WS18-T07": {
+          "title": "Establish pilot voucher batch identifier PILOT-M16.5-20261120-<GROUP>-B01 & secure XLSX ingestion rules",
+          "status": "COMPLETE"
+        },
+        "WS18-T08": {
+          "title": "Deliver M16_5_BOT_GROUP_VERIFICATION.md with status BOT_GROUPS_VERIFICATION_PARTIAL",
+          "status": "COMPLETE"
+        }
+      }
+    },
+    "WS19_M16_6_FINAL_VERIFICATION_AND_VOUCHER_SAFETY": {
+      "name": "M16.6 Final BOT Group Verification, Legacy Safety Audit & 40-Voucher Pilot Plan",
+      "status": "COMPLETE",
+      "tasks": {
+        "WS19-T01": {
+          "title": "Verify all 10 BOT user groups in Ruijie Cloud live session (BOT_GROUPS_10_OF_10_VERIFIED)",
+          "status": "COMPLETE"
+        },
+        "WS19-T02": {
+          "title": "Verify BOT_30HARI_80GB price is 85 and BOT_30HARI_100GB duration is 30 days",
+          "status": "COMPLETE"
+        },
+        "WS19-T03": {
+          "title": "Verify and accept BOT_2AKUN_150GB and BOT_3AKUN_200GB as formal aliases",
+          "status": "COMPLETE"
+        },
+        "WS19-T04": {
+          "title": "Audit voucher table (5,674 vouchers, dynamic group re-binding confirmed, zero customer disconnections)",
+          "status": "COMPLETE"
+        },
+        "WS19-T05": {
+          "title": "Formulate Ruijie Cloud support inquiry draft for CS261024-0020 regarding gateway sync semantics",
+          "status": "COMPLETE"
+        },
+        "WS19-T06": {
+          "title": "Author 40-voucher pilot plan & runbook (docs/M16_6_40_VOUCHER_PILOT_PLAN.md)",
+          "status": "COMPLETE"
+        },
+        "WS19-T07": {
+          "title": "Update backend domain packages.py with BOT_PACKAGES, ALL_PACKAGES and backward-compatible aliases",
+          "status": "COMPLETE"
+        },
+        "WS19-T08": {
+          "title": "Author test_bot_packages_readiness.py and verify test suites pass (100% pass rate)",
+          "status": "COMPLETE"
+        }
+      }
+    },
+    "WS20_M16_7_BOT_PILOT_EXECUTION": {
+      "name": "M16.7 Real BOT Voucher Pilot Execution & Isolated Import Acceptance",
+      "status": "COMPLETE",
+      "tasks": {
+        "WS20-T01": {
+          "title": "Verify baseline voucher count in Ruijie Cloud (5,674 vouchers under network group 8141116)",
+          "status": "COMPLETE"
+        },
+        "WS20-T02": {
+          "title": "Generate exactly 40 vouchers across 10 BOT user groups (4 per group) with batch tag PILOT-M16.7-20261120-<GROUP>-B01",
+          "status": "COMPLETE"
+        },
+        "WS20-T03": {
+          "title": "Verify post-generation count (5,714 vouchers, +40 delta) and status 'Tidak digunakan'",
+          "status": "COMPLETE"
+        },
+        "WS20-T04": {
+          "title": "Securely export pilot batch to .private/ruijie_pilot_40_export.json and .csv with SHA-256 checksums and provenance manifest",
+          "status": "COMPLETE"
+        },
+        "WS20-T05": {
+          "title": "Validate domain parser parsing on JSON/CSV exports (40 items, 0 errors)",
+          "status": "COMPLETE"
+        },
+        "WS20-T06": {
+          "title": "Execute isolated database import into .private/pilot_isolated_vault.sqlite (40 imported, 0 invalid)",
+          "status": "COMPLETE"
+        },
+        "WS20-T07": {
+          "title": "Verify duplicate rejection idempotency (40 rejected on re-run, 0 added)",
+          "status": "COMPLETE"
+        },
+        "WS20-T08": {
+          "title": "Verify at-rest encryption (AES-256-GCM), HMAC-SHA256 fingerprinting, and roundtrip decryption",
+          "status": "COMPLETE"
+        },
+        "WS20-T09": {
+          "title": "Verify CAS atomic stock reservation across all 10 BOT packages (stock decrements from 4 to 3)",
+          "status": "COMPLETE"
+        },
+        "WS20-T10": {
+          "title": "Verify paid order protection (ORD-PILOT-PAID-01 cannot be released) & verify production database .private/customer_vault.sqlite is unmutated (0 pilot records)",
+          "status": "COMPLETE"
+        },
+        "WS20-T11": {
+          "title": "Run full backend test suite (158 PASS) and frontend unit test suites (admin-dashboard 35 PASS, whatsapp-bot 7 PASS)",
+          "status": "COMPLETE"
+        },
+        "WS20-T12": {
+          "title": "Author comprehensive documentation deliverables (Creation Report, Inventory Audit, Isolated Acceptance, Release Readiness)",
+          "status": "COMPLETE"
+        }
+      }
+    },
+    "WS21_M16_8_REGRESSION_RECOVERY_AND_IMPORT_GATE": {
+      "name": "M16.8 Regression Recovery & Production Inventory Import Gate",
+      "status": "COMPLETE",
+      "tasks": {
+        "WS21-T01": {
+          "title": "Resolve 5 API.CO.ID standby launcher assertion failures (100% PASS)",
+          "status": "COMPLETE"
+        },
+        "WS21-T02": {
+          "title": "Resolve 3 asyncio event loop runner errors in test_api_hardening and test_foundation (100% PASS)",
+          "status": "COMPLETE"
+        },
+        "WS21-T03": {
+          "title": "Full backend audited suite execution: 1,155 evaluated, 933 run, 933 PASS, 0 FAIL, 0 ERROR, 222 SKIP (100% pass rate)",
+          "status": "COMPLETE"
+        },
+        "WS21-T04": {
+          "title": "Verify authentic staged pilot batch (40 vouchers, SHA256 hashes, zero plain text exposure)",
+          "status": "COMPLETE"
+        },
+        "WS21-T05": {
+          "title": "Audit production database targets: Local (.private/customer_vault.sqlite: 27 orders, 0 pilot rows, 0 collisions), Isolated (.private/pilot_isolated_vault.sqlite), VPS (/var/lib/biconnect/customer_vault.sqlite: 0 pilot rows, STOP_SALE=true)",
+          "status": "COMPLETE"
+        },
+        "WS21-T06": {
+          "title": "Verify 10 BOT packages, aliases, pricing alignment (80GB Rp80,000 / Rp85,000), 30-day durations",
+          "status": "COMPLETE"
+        },
+        "WS21-T07": {
+          "title": "Preflight validation on JSON and CSV pilot export files (0 internal duplicates, 0 DB duplicates, READY_FOR_IMPORT)",
+          "status": "COMPLETE"
+        },
+        "WS21-T08": {
+          "title": "Author M16.8 deliverables (Regression Recovery, Production DB Preflight, Safe Import Plan, Release Readiness) and declare M16_8_PRODUCTION_IMPORT_GATE_READY",
+          "status": "COMPLETE"
+        }
+      }
+    },
+    "WS22_M16_8_1_FINAL_PREFLIGHT_CORRECTIONS": {
+      "name": "M16.8.1 Final Import Preflight Corrections & Direct VPS Verification",
+      "status": "COMPLETE",
+      "tasks": {
+        "WS22-T01": {
+          "title": "Correct BOT_30HARI_80GB selling price to IDR 80,000 across packages.py and test suites",
+          "status": "COMPLETE"
+        },
+        "WS22-T02": {
+          "title": "Direct read-only SSH audit of VPS /var/lib/biconnect/customer_vault.sqlite (PRAGMA integrity_check: ok, 16 tables, 0 orders, 0 vouchers, 0 inv rows)",
+          "status": "COMPLETE"
+        },
+        "WS22-T03": {
+          "title": "Verify 0 pilot voucher collisions on production VPS against all 40 authentic pilot codes",
+          "status": "COMPLETE"
+        },
+        "WS22-T04": {
+          "title": "Audit VPS backup directory /var/backups/biconnect (53 backup files with SHA-256 hashes)",
+          "status": "COMPLETE"
+        },
+        "WS22-T05": {
+          "title": "Verify clean authentic 40-voucher Ruijie exports (JSON & CSV hashes, 4/group, 0 consumed, 0 duplicates)",
+          "status": "COMPLETE"
+        },
+        "WS22-T06": {
+          "title": "Full regression suite execution: 1,155 evaluated, 933 run, 933 PASS, 0 FAIL, 0 ERROR, 222 SKIP (100% pass rate)",
+          "status": "COMPLETE"
+        },
+        "WS22-T07": {
+          "title": "Author M16_8_1_IMPORT_PREFLIGHT_APPROVAL.md and declare M16_8_1_IMPORT_PREFLIGHT_VERIFIED — AWAITING_OPERATOR_APPROVAL",
+          "status": "COMPLETE"
+        }
+      }
+    },
+    "WS23_M16_9_FINAL_PRODUCTION_ALIGNMENT": {
+      "name": "M16.9 Final Production Alignment Before Pilot Import",
+      "status": "COMPLETE",
+      "tasks": {
+        "WS23-T01": {
+          "title": "Verify /var/lib/biconnect/customer_vault.sqlite is actual DB used by running backend and worker (PID 144391 & 144393)",
+          "status": "COMPLETE"
+        },
+        "WS23-T02": {
+          "title": "Explain difference between local 27 orders / 2 vouchers (synthetic simulator ORD-SIM-) and VPS 0 orders / 0 vouchers; confirm zero loss/overwrite",
+          "status": "COMPLETE"
+        },
+        "WS23-T03": {
+          "title": "Verify complete 10-package BOT catalog (including Rp80,000 for 80 GB) in packages.py and release artifact",
+          "status": "COMPLETE"
+        },
+        "WS23-T04": {
+          "title": "Confirm production importer supports authentic 40-voucher batch, encryption keys, schema, group aliases, and price mapping with --db-path support",
+          "status": "COMPLETE"
+        },
+        "WS23-T05": {
+          "title": "Resolve outstanding Git working-tree, frontend build (tsc 0 errors, 35 unit tests PASS), and deploy compatibility",
+          "status": "COMPLETE"
+        },
+        "WS23-T06": {
+          "title": "Build atomic release v2026.11.21-m16.9-20261121T083859Z-99b86e0e48 and deploy to VPS in safe MOCK mode (no vouchers imported)",
+          "status": "COMPLETE"
+        },
+        "WS23-T07": {
+          "title": "Create consistent production DB backup on VPS and execute non-destructive isolated restore drill (verify_restore_sqlite.sh: PASS)",
+          "status": "COMPLETE"
+        },
+        "WS23-T08": {
+          "title": "Recalculate voucher fingerprints against actual production VPS DB immediately before import gate (0 collisions, 0 inventory)",
+          "status": "COMPLETE"
+        },
+        "WS23-T09": {
+          "title": "Confirm original batch contains exactly 40 unassigned vouchers (4/group) and batch is not already imported",
+          "status": "COMPLETE"
+        },
+        "WS23-T10": {
+          "title": "Produce final exact-batch import manifest and report PRODUCTION_PILOT_IMPORT_READY (import gate held)",
+          "status": "COMPLETE"
+        }
+      }
+    },
+    "WS24_M17_PRODUCTION_VOUCHER_IMPORT": {
+      "name": "M17 Authorized Secure Production Voucher Import",
+      "status": "COMPLETE",
+      "tasks": {
+        "WS24-T01": {
+          "title": "Verify production preflight checks (Release, DB symlink, 0 legacy orders/vouchers, safety flags)",
+          "status": "COMPLETE"
+        },
+        "WS24-T02": {
+          "title": "Verify authentic Ruijie export JSON/CSV provenance and checksums (40 vouchers, 4/group)",
+          "status": "COMPLETE"
+        },
+        "WS24-T03": {
+          "title": "Create transactional SQLite pre-import backup and verify via isolated restore drill (PASS)",
+          "status": "COMPLETE"
+        },
+        "WS24-T04": {
+          "title": "Secure SCP staging of export file to VPS /tmp with 0600 permissions and SHA-256 validation",
+          "status": "COMPLETE"
+        },
+        "WS24-T05": {
+          "title": "Execute production database preflight check (0 internal/external duplicates, READY_FOR_IMPORT)",
+          "status": "COMPLETE"
+        },
+        "WS24-T06": {
+          "title": "Execute controlled atomic inventory import (Batch BATCH-CB98E9AE, 40 imported, 0 invalid)",
+          "status": "COMPLETE"
+        },
+        "WS24-T07": {
+          "title": "Verify post-import DB invariants (40 AVAILABLE, AES-256-GCM, 40 audit ledger rows, 0 legacy changes)",
+          "status": "COMPLETE"
+        },
+        "WS24-T08": {
+          "title": "Verify service health (/health, /ready), safety flags active, and execute secure staging shredding",
+          "status": "COMPLETE"
+        }
+      }
+    },
+    "WS25_M17_1_PRODUCTION_INTEGRITY_RECOVERY": {
+      "name": "M17.1 Production Integrity Recovery & Real Inventory Acceptance",
+      "status": "COMPLETE",
+      "tasks": {
+        "WS25-T01": {
+          "title": "Deep release manifest drift inspection on VPS (diagnosed customer_store.py discrepancy)",
+          "status": "COMPLETE"
+        },
+        "WS25-T02": {
+          "title": "Permanent root cause resolution in CustomerDataStore.get_inventory_summary() (ALL_PACKAGES + dynamic status)",
+          "status": "COMPLETE"
+        },
+        "WS25-T03": {
+          "title": "Permanent regression test suite in test_inventory_summary_regression.py (7 comprehensive tests, 100% PASS)",
+          "status": "COMPLETE"
+        },
+        "WS25-T04": {
+          "title": "Admin API contract and real-inventory endpoint updates (totals, packages, batch history, masked codes, audit logs)",
+          "status": "COMPLETE"
+        },
+        "WS25-T05": {
+          "title": "Admin Dashboard real inventory interface implementation in RealInventory.tsx with 10-package catalog, KPI metrics, and audit ledger",
+          "status": "COMPLETE"
+        },
+        "WS25-T06": {
+          "title": "Frontend validation: 36/36 unit tests PASS, tsc typecheck 0 errors, fresh production build generated",
+          "status": "COMPLETE"
+        },
+        "WS25-T07": {
+          "title": "Full audited backend test suite: 1,162 evaluated, 940 run, 940 PASS, 0 FAIL, 0 ERROR, 222 SKIP (100% pass rate)",
+          "status": "COMPLETE"
+        },
+        "WS25-T08": {
+          "title": "Build official M17.1 release artifact v2026.11.22-m17.1-20261122T020310Z-ac4feeb9ec (smoke PASS)",
+          "status": "COMPLETE"
+        },
+        "WS25-T09": {
+          "title": "Pre-deployment WAL-safe SQLite backup & non-destructive restore drill on VPS (integrity=ok, 16 tables)",
+          "status": "COMPLETE"
+        },
+        "WS25-T10": {
+          "title": "Atomic production deployment via deploy_release.sh and runtime manifest zero-drift verification (166/166 files, 0 drift)",
+          "status": "COMPLETE"
+        },
+        "WS25-T11": {
+          "title": "Post-deployment production verification on VPS: 40 AVAILABLE vouchers intact, 10 BOT packages (4 each), 0 customer modifications, services active, health/readiness HTTP 200, admin acceptance verified",
+          "status": "COMPLETE"
+        }
+      }
+    },
+    "WS26_M18_WHATSAPP_LIVE_RECOVERY": {
+      "name": "M18 WhatsApp Live Recovery & Operational Readiness",
+      "status": "COMPLETE",
+      "tasks": {
+        "WS26-T01": {
+          "title": "WhatsApp Account Status Audit (WABA 938285798175147, Error 131031 trace, delivery state decoupling, manual Meta appeal guide)",
+          "status": "COMPLETE"
+        },
+        "WS26-T02": {
+          "title": "API.CO.ID Credential Security Audit & 7-Step Rotation Runbook (zero leakage, operator authorization gating)",
+          "status": "COMPLETE"
+        },
+        "WS26-T03": {
+          "title": "Webhook Security & Perimeter Hardening Acceptance (HTTPS, 64KB bounds, constant-time HMAC-SHA256, WAMID dedup, rate limiting)",
+          "status": "COMPLETE"
+        },
+        "WS26-T04": {
+          "title": "Customer WhatsApp Experience Verification (8 canonical services, 10 BOT packages with Rp80,000 for 80GB, truthful telemetry)",
+          "status": "COMPLETE"
+        },
+        "WS26-T05": {
+          "title": "Controlled WhatsApp Pilot Plan (tester 62895618314660, 30 message budget, zero commerce, 10 scenarios WA01-WA10)",
+          "status": "COMPLETE"
+        },
+        "WS26-T06": {
+          "title": "Admin WhatsApp Monitoring Audit (Communications.tsx, OpsMonitoring.tsx, truthful state without fake delivery)",
+          "status": "COMPLETE"
+        },
+        "WS26-T07": {
+          "title": "Isolated WhatsApp Test Suite Execution (19 modules: 257 evaluated, 256 PASS, 0 FAIL, 0 ERROR, 1 SKIP, 100% pass rate)",
+          "status": "COMPLETE"
+        },
+        "WS26-T08": {
+          "title": "Production Inventory Protection Verification (40 authentic vouchers intact on VPS customer_vault.sqlite, 0 mutations)",
+          "status": "COMPLETE"
+        },
+        "WS26-T09": {
+          "title": "External Blocker Tracking & Production Readiness Matrix Update (BLK-WA, BLK-CREDENTIAL, BLK-PAYMENT, BLK-RUIJIE)",
+          "status": "COMPLETE"
+        }
+      }
+    },
+    "WS27_M19_RUIJIE_INTEGRATION_AND_VOUCHERS": {
+      "name": "M19 Ruijie Cloud Integration & Voucher Management",
+      "status": "COMPLETE",
+      "tasks": {
+        "WS27-T01": {
+          "title": "Existing Ruijie Integration Audit (EG310GH-P-E, Group 8141116, Code 5 trace, dual-path verification)",
+          "status": "COMPLETE"
+        },
+        "WS27-T02": {
+          "title": "Voucher Telemetry Readiness Audit (Status, Quota, Expiry, Devices, MAC, Smart FUP, Non-fabrication guarantee)",
+          "status": "COMPLETE"
+        },
+        "WS27-T03": {
+          "title": "Device Management Acceptance (Unified Kelola Perangkat, masked MACs, multi-turn unbind, UNBIND_REQUESTED ticket, zero premature local MAC deletion)",
+          "status": "COMPLETE"
+        },
+        "WS27-T04": {
+          "title": "Inventory Reconciliation Plan (Preservation of BATCH-CB98E9AE, multi-state matrix, quarantined legacy vouchers)",
+          "status": "COMPLETE"
+        },
+        "WS27-T05": {
+          "title": "Automatic Stock Replenishment Design (Open API design, per-package thresholds, caps, envelope encryption, circuit breaker)",
+          "status": "COMPLETE"
+        },
+        "WS27-T06": {
+          "title": "WhatsApp Customer Integration Verification (6 services audited, truthful reporting, 10 BOT + 8 legacy packages preserved)",
+          "status": "COMPLETE"
+        },
+        "WS27-T07": {
+          "title": "Engineering Validation (126 Ruijie tests + 47 voucher tests, 100% pass rate across executed tests)",
+          "status": "COMPLETE"
+        },
+        "WS27-T08": {
+          "title": "Vendor Support Follow-up Preparation (Formal submission text for Ticket CS261024-0020, zero credential leakage)",
+          "status": "COMPLETE"
+        },
+        "WS27-T09": {
+          "title": "Production Inventory Protection (40 authentic vouchers intact on VPS customer_vault.sqlite, 0 mutations)",
+          "status": "COMPLETE"
+        },
+        "WS27-T10": {
+          "title": "M19.1 Controlled Ruijie Open API Authentication Retest (exact Kyrie URL, 1 request, Code 5 persisted, vendor response prepared)",
+          "status": "COMPLETE"
+        }
+      }
+    },
+    "WS28_RUIJIE_M19_2_AUTHENTICATION_CORRECTION": {
+      "name": "M19.2 Ruijie Official Documentation Authentication Correction",
+      "status": "COMPLETE",
+      "tasks": {
+        "WS28-T01": {
+          "title": "Official V2.0.3 Documentation Audit (Mandatory query token parameter token=d63dss0a81e4415a889ac5b78fsc904a identified)",
+          "status": "COMPLETE"
+        },
+        "WS28-T02": {
+          "title": "Controlled Authentication Test with Mandatory Query Token (Code 0, valid 32-char access token obtained)",
+          "status": "COMPLETE"
+        },
+        "WS28-T03": {
+          "title": "Read-Only API Acceptance (Account Info 2.1.3, Network Tree 2.2.1, 19 User Groups 2.7.1, 5,713 Live Vouchers 2.3.3)",
+          "status": "COMPLETE"
+        },
+        "WS28-T04": {
+          "title": "Resolution of Blocker BLK-RUIJIE (Code 5 root cause diagnosed, disproved tenant mismatch, verified cloud binding)",
+          "status": "COMPLETE"
+        }
+      }
+    },
+    "WS29_RUIJIE_M19_3_REAL_API_INTEGRATION": {
+      "name": "M19.3 Real Ruijie Open API Integration & Inventory Reconciliation",
+      "status": "COMPLETE",
+      "tasks": {
+        "WS29-T01": {
+          "title": "Permanent Authentication Fix (RuijieTokenManager, 30-day lifetime, 25-min inactivity TTL, bootstrap marker in Settings, pinned tenant ID)",
+          "status": "COMPLETE"
+        },
+        "WS29-T02": {
+          "title": "Live User Group Reconciliation (19 groups audited, 10 BOT packages mapped, Cloud prices verified at 30.0 and 135.0)",
+          "status": "COMPLETE"
+        },
+        "WS29-T03": {
+          "title": "Full Read-Only Inventory Reconciliation (5,713 cloud vouchers, 40/40 pilot vouchers matched 100%, 39 unused, 1 in-use)",
+          "status": "COMPLETE"
+        },
+        "WS29-T04": {
+          "title": "Real Voucher Telemetry Service (RuijieTelemetryService, 60s TTL cache, single-flight locking, Smart FUP integration, stale fallback)",
+          "status": "COMPLETE"
+        },
+        "WS29-T05": {
+          "title": "Device Telemetry & MAC Correlation Audit (Section 3.0 audited, confirmed no voucher-to-MAC foreign key, truthful UNKNOWN reported, zero unbind executed)",
+          "status": "COMPLETE"
+        },
+        "WS29-T06": {
+          "title": "WhatsApp Router Integration (Enriched quota display with telemetry fallback, 15/15 E2E tests passing)",
+          "status": "COMPLETE"
+        },
+        "WS29-T07": {
+          "title": "Single-Voucher Creation Pilot Plan (Section 2.3.1 contract audited, quantity=1 protocol prepared, hard non-execution guarantee for M19.3)",
+          "status": "COMPLETE"
+        },
+        "WS29-T08": {
+          "title": "Admin API Reconciliation Endpoint (/admin/ruijie/reconciliation exposed and verified, 17/17 admin tests passing)",
+          "status": "COMPLETE"
+        }
+      }
+    },
+    "WS30_M19_4_CATALOG_AND_INVENTORY_INTEGRITY_RECOVERY": {
+      "name": "M19.4 Catalog Integrity & Inventory Reconciliation Recovery",
+      "status": "COMPLETE",
+      "tasks": {
+        "WS30-T01": {
+          "title": "Approved BOT Catalog Invariant Restoration (Strict 10 packages, 5 Mbps limits, Rp5,000 to Rp200,000, 8 legacy packages preserved)",
+          "status": "COMPLETE"
+        },
+        "WS30-T02": {
+          "title": "Authentic Profile Mapping Audit (Purged synthetic IDs, mapped 10 authentic 32-digit authProfileIds and userGroupIds from live Ruijie Cloud API)",
+          "status": "COMPLETE"
+        },
+        "WS30-T03": {
+          "title": "Used Pilot Voucher Forensic Investigation (INV-2883BB16AFAB / r8***ae, CAS test provenance, 2,282 MB used, cloud in-use state confirmed)",
+          "status": "COMPLETE"
+        },
+        "WS30-T04": {
+          "title": "Prepared Exact-Record Quarantine Operation (CLOUD_ALREADY_IN_USE, production mutation safely deferred pending operator authorization)",
+          "status": "COMPLETE"
+        },
+        "WS30-T05": {
+          "title": "Fail-Closed Inventory Eligibility Policy (VoucherEligibilityPolicy implemented and tested with 6/6 pass)",
+          "status": "COMPLETE"
+        },
+        "WS30-T06": {
+          "title": "Token Manager Verification (Corrected refresh codes to 3 and 4, parameter error 2 and permission error 5 excluded from retry)",
+          "status": "COMPLETE"
+        },
+        "WS30-T07": {
+          "title": "Evidence Validation & Discrepancy Clarification (Distinguished verified facts from assumptions, documented 39 sale-eligible vs 1 in-use)",
+          "status": "COMPLETE"
+        },
+        "WS30-T08": {
+          "title": "Milestone M20 Write Pilot Approval Manifest (BOT_1HARI_5GB, userGroupId 741675, authProfileId 96141211864576049075804115818652, quantity 1, non-execution guarantee)",
+          "status": "COMPLETE"
+        }
       }
     }
   }
