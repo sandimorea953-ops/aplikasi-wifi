@@ -1,9 +1,9 @@
 {
   "project": "BiConnect",
   "master_directive": "AUTONOMOUS_FINAL_COMPLETION_MASTER_PROMPT_V3",
-  "current_status": "M20_1_PREFLIGHT_CORRECTED \u2014 PRODUCTION_QUARANTINE_APPROVAL_PENDING",
-  "engineering_status": "M20.1 Write pilot preflight corrected by decoupling cloud presence from local quarantine safety. Exact-record quarantine for INV-2883BB16AFAB prepared with isolated rehearsal. 10/10 write-pilot tests passing. Zero provider writes, zero prod mutations. Production quarantine approval pending.",
-  "updated_at": "2026-11-22T11:22:30.148300+00:00",
+  "current_status": "M20_2_WAITING_QUARANTINE_APPROVAL",
+  "engineering_status": "M20.2 Stage A preparation and Stage B live provider baseline checks complete. 10/10 write-pilot tests pass; regression suite passes. Zero production database mutations, zero cloud write requests dispatched. Paused at Approval Gate A awaiting explicit operator authorization.",
+  "updated_at": "2026-11-22T11:39:12.132602+00:00",
   "active_production_release": "v2026.11.22-m17.1-20261122T020310Z-ac4feeb9ec",
   "latest_built_release": "v2026.11.22-m17.1-20261122T020310Z-ac4feeb9ec",
   "rollback_production_release": "v2026.11.21-m16.9-20261121T083859Z-99b86e0e48",
@@ -1001,6 +1001,32 @@
         "WS32-T07": {
           "title": "Production Execution Runbook & Approval Manifest (docs/M20_1_*.md authored; zero prod mutations; pending operator authorization)",
           "status": "COMPLETE"
+        }
+      }
+    },
+    "WS33_M20_2_PRODUCTION_QUARANTINE_AND_WRITE_PILOT": {
+      "name": "M20.2 Production Quarantine & Controlled Ruijie Write Pilot",
+      "status": "M20_2_WAITING_QUARANTINE_APPROVAL",
+      "tasks": {
+        "WS33-T01": {
+          "title": "Stage A Pre-Mutation Verifications (Target INV-2883BB16AFAB, UUID f152e95ddaa841899c59dbb09a5125e3, code_hash verified, 0 customer orders/vouchers linked, schema verified, allocation exclusion proved)",
+          "status": "COMPLETE"
+        },
+        "WS33-T02": {
+          "title": "Stage B Provider Revalidation & Baseline Capture (BOT_1HARI_5GB in group 741675, authProfileId 96141211864576049075804115818652 verified 100%; baseline voucher count captured: 0 vouchers)",
+          "status": "COMPLETE"
+        },
+        "WS33-T03": {
+          "title": "Stage C Tests & Regression Verification (test_ruijie_write_pilot.py 10/10 PASS in 0.443s; regression suite 116 PASS, 0 FAIL, 0 ERROR, 10 SKIP)",
+          "status": "COMPLETE"
+        },
+        "WS33-T04": {
+          "title": "Approval Gate A Enforcement (Paused before production SQLite mutation; zero mutations executed; awaiting operator authorization)",
+          "status": "WAITING_OPERATOR_APPROVAL"
+        },
+        "WS33-T05": {
+          "title": "Approval Gate B Enforcement (Paused before Ruijie Cloud POST /voucher/create dispatch; zero cloud writes executed)",
+          "status": "PENDING_GATE_A_COMPLETION"
         }
       }
     }
