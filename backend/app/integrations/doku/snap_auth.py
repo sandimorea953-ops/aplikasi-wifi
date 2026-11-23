@@ -11,6 +11,7 @@ import hashlib
 import hmac
 import json
 import logging
+from pathlib import Path
 import threading
 import time
 from typing import Any
@@ -150,9 +151,10 @@ class SnapB2BTokenClient:
 
     def is_configured(self) -> bool:
         cfg = self.settings
+        has_key = bool(cfg.doku_snap_private_key) or Path(".private/doku_snap_private_key.pem").is_file()
         return bool(
             cfg.doku_snap_client_id
-            and cfg.doku_snap_private_key
+            and has_key
         )
 
     def get_token(self) -> str:
@@ -174,9 +176,20 @@ class SnapB2BTokenClient:
         now_dt = datetime.now(timezone.utc)
         timestamp = now_dt.strftime("%Y-%m-%dT%H:%M:%S+00:00")
 
-        # If live credentials and private key exist, compute asymmetric signature
+        # Load private key from SecretStr or .private file
+        priv_pem = None
         if cfg.doku_snap_private_key:
             priv_pem = cfg.doku_snap_private_key.get_secret_value()
+        else:
+            key_file = Path(".private/doku_snap_private_key.pem")
+            if key_file.is_file():
+                try:
+                    priv_pem = key_file.read_text(encoding="utf-8").strip()
+                except Exception:
+                    priv_pem = None
+
+        # If live credentials and private key exist, compute asymmetric signature
+        if priv_pem:
             sig = snap_asymmetric_signature(client_id, timestamp, priv_pem)
             logger.debug(f"Computed SNAP asymmetric signature for client_id {client_id}")
         else:

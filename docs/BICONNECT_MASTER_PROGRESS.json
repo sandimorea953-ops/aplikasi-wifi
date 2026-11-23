@@ -5,7 +5,7 @@
   "engineering_status": "Provider-independent WhatsApp commerce engine implemented. Local Developer & Admin WhatsApp Simulator integrated with real CustomerSessionRouter and verified across all 10 official BOT packages and 7 auxiliary customer flows. Admin Dashboard updated with WhatsAppSimulator.tsx component. All 1,219 backend tests passed (0 fail, 0 error, 223 skipped). All 38 admin frontend unit tests passed (0 fail). Release artifact v2026.11.23-m24-20261123T081321Z-a2b62b1dbc built and verified. Production deployment deferred pending operator authorization.",
   "updated_at": "2026-11-23T08:15:00Z",
   "active_production_release": "v2026.11.23-m21.1-20261123T033835Z-efa96e8f4f",
-  "latest_built_release": "v2026.11.23-m24-20261123T081321Z-a2b62b1dbc",
+  "latest_built_release": "v2026.11.23-m24-20261123T081847Z-a2b62b1dbc",
   "rollback_production_release": "v2026.11.22-m17.1-20261122T020310Z-ac4feeb9ec",
   "active_release_sha256": "dafcb9c172725c15bfa6d470445df6f50c12ea8f2cf7cb9787571063434e4a6e",
   "active_release_file_count": 169,
@@ -1283,7 +1283,7 @@
           "status": "COMPLETE"
         },
         "WS40-T07": {
-          "title": "Release Packaging & Documentation: Built versioned release v2026.11.23-m24-20261123T081321Z-a2b62b1dbc, authored acceptance and guide documents, production VPS deployment deferred",
+          "title": "Release Packaging & Documentation: Built versioned release v2026.11.23-m24-20261123T081847Z-a2b62b1dbc (SHA-256: 875c9bbe948a8695702df6f163a94fd5291beb5e3dcc52fa62f2b3048fe25e9b, 170 files), authored acceptance and guide documents, production VPS deployment deferred",
           "status": "COMPLETE"
         }
       }

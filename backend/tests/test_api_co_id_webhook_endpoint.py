@@ -14,10 +14,12 @@ from pydantic import SecretStr
 
 from app.main import create_app
 from app.core.config import Settings
+from app.api.api_co_id_webhook import reset_webhook_state
 
 
 class ApiCoIdWebhookEndpointTests(unittest.TestCase):
     def setUp(self):
+        reset_webhook_state()
         self.secret = "test_webhook_signing_secret_998877665544332211"
         self.settings = Settings(
             environment="test",
@@ -30,6 +32,9 @@ class ApiCoIdWebhookEndpointTests(unittest.TestCase):
         )
         self.app = create_app(self.settings)
         self.client = TestClient(self.app)
+
+    def tearDown(self):
+        reset_webhook_state()
 
     def _sign(self, body_bytes: bytes, secret: str | None = None) -> str:
         s = secret or self.secret

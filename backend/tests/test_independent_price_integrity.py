@@ -304,6 +304,58 @@ class TestIndependentPriceIntegrity(unittest.TestCase):
         self.assertIn("Belum ada riwayat transaksi", other_history)
         self.assertNotIn(real_order.order_id, other_history)
 
+    def test_10_package_selection_invoice_doku_and_fulfillment_chain(self):
+        """P0-01: Verify complete 5-link integrity chain for 1HARI_5GB (Rp11.000) and 8JAM_2GB (Rp6.000)."""
+        # --- LINK 1 & 2: 1HARI_5GB Selection and Order Snapshot ---
+        pkg_1d = get_package_by_code("1HARI_5GB")
+        self.assertEqual(pkg_1d.code, "1HARI_5GB")
+        self.assertEqual(pkg_1d.price_idr, 11000)  # Must be Rp11.000, NOT Rp6.000!
+        self.assertEqual(pkg_1d.quota_mb, 5120)
+        self.assertEqual(pkg_1d.duration_minutes, 1440)
+
+        order_1d = OrderSnapshot.from_package(pkg_1d, self.phone, order_id="ORD-TEST-1HARI5GB-01")
+        self.assertEqual(order_1d.package_code, "1HARI_5GB")
+        self.assertEqual(order_1d.price_idr, 11000)
+
+        # --- LINK 3: Detail & Invoice Presentation ---
+        detail_text = self.router.get_detail_text(pkg_1d)
+        self.assertIn("1HARI_5GB", detail_text)
+        self.assertIn("Rp11.000", detail_text)
+        self.assertNotIn("Rp6.000", detail_text)
+
+        self.router.current_order = order_1d
+        waiting_text = self.router.get_waiting_payment_text()
+        self.assertIn("Rp11.000", waiting_text)
+        self.assertNotIn("Rp6.000", waiting_text)
+
+        # --- LINK 4: DOKU Notification Amount Verification ---
+        # Valid payment of Rp11.000 succeeds
+        validate_payment_amount(order_1d, 11000)
+
+        # Underpayment of Rp6.000 (the 8JAM_2GB price) is strictly REJECTED
+        with self.assertRaises(FulfillmentMismatchError) as ctx:
+            validate_payment_amount(order_1d, 6000)
+        self.assertIn("Payment amount mismatch", str(ctx.exception))
+
+        # --- LINK 5: Voucher Fulfillment Matching ---
+        matching_voucher = VoucherSnapshot.from_order(order_1d, voucher_code="RJ-5GB-1D-1234")
+        validate_order_voucher_match(order_1d, matching_voucher)
+
+        # Tampered voucher from 8-hour package (Rp6.000, 2048MB) is strictly REJECTED
+        pkg_8h = get_package_by_code("8JAM_2GB")
+        order_8h = OrderSnapshot.from_package(pkg_8h, self.phone, order_id="ORD-TEST-8JAM2GB-01")
+        tampered_voucher = VoucherSnapshot.from_order(order_8h, voucher_code="RJ-2GB-8H-1234")
+        with self.assertRaises(FulfillmentMismatchError) as ctx2:
+            validate_order_voucher_match(order_1d, tampered_voucher)
+        self.assertIn("Fulfillment mismatch", str(ctx2.exception))
+
+        # --- 8JAM_2GB Companion Test ---
+        self.assertEqual(pkg_8h.code, "8JAM_2GB")
+        self.assertEqual(pkg_8h.price_idr, 6000)
+        validate_payment_amount(order_8h, 6000)
+        with self.assertRaises(FulfillmentMismatchError):
+            validate_payment_amount(order_8h, 11000)  # Overpayment/mismatch rejected
+
 
 if __name__ == "__main__":
     unittest.main()

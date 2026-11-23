@@ -1,4 +1,5 @@
 import asyncio
+import concurrent.futures
 import unittest
 from unittest.mock import patch
 
@@ -8,6 +9,16 @@ from app.core.config import Settings
 from app.core.security import generate_hotspot_password, is_valid_hotspot_password
 from app.integrations.ruijie import RuijieClient
 from app.main import create_app
+
+
+def _run_coro(coro):
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(coro)
+    else:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
+            return executor.submit(asyncio.run, coro).result()
 
 
 class FoundationTests(unittest.TestCase):
@@ -69,7 +80,7 @@ class FoundationTests(unittest.TestCase):
     def test_ruijie_disabled(self):
         client = RuijieClient()
         with self.assertRaises(NotImplementedError):
-            asyncio.run(client.list_user_groups())
+            _run_coro(client.list_user_groups())
         for method in ("create_account", "update_account", "delete_account"):
             self.assertFalse(hasattr(client, method))
 

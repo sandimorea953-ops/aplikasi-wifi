@@ -1,5 +1,6 @@
 """Read-only readiness evidence. DOCUMENTED is never equivalent to VERIFIED."""
 from app.domain.packages import PACKAGES
+from app.integrations.ruijie_open_api.client import resolve_oauth_bootstrap_token
 from app.integrations.ruijie_open_api.fixtures import fixture_client
 from app.integrations.ruijie_open_api.readers import RuijieNetworkGroupReader,RuijieUserGroupReader,RuijieVoucherReader,RuijieSessionReader
 from app.services.ruijie_reconciliation import reconcile,local_references
@@ -37,8 +38,8 @@ def readiness(config,session=None):
     from app.domain.data_contracts import Provenance,DataSource
     from app.integrations.ruijie_open_api.read_only_policy import CAPABILITIES,HOST
     return {**Provenance(source=DataSource.MOCK).model_dump(mode='json'),'mode':'MOCK/DRY_RUN','read_only_transport':{'requested_mode':config.ruijie_open_api_transport_mode,'live_active':False,'permit_issuer_available':False,'allowed_host':HOST,'approval_reference_present':bool(config.ruijie_open_api_approval_reference)},'read_only_capabilities':[{'capability':name,'section':section,'method':method,'path':path,'status':status,'note':note} for name,section,method,path,status,note in CAPABILITIES],'document':{'version':'V2.0.3','updated':'2026-05-27','source':'User-provided HTML; public URL requires JavaScript'},
-        'configuration':{'app_id_present':bool(config.ruijie_open_api_app_id),'secret_present':bool(config.ruijie_open_api_secret),
-            'bootstrap_marker_present':bool(config.ruijie_open_api_bootstrap_marker),'tenant_id_present':bool(config.ruijie_open_api_expected_tenant_id)},
+        'configuration':{'app_id_present':bool(config.ruijie_open_api_app_id and config.ruijie_open_api_app_id.get_secret_value().strip()),'secret_present':bool(config.ruijie_open_api_secret and config.ruijie_open_api_secret.get_secret_value().strip()),
+            'bootstrap_marker_present':bool(resolve_oauth_bootstrap_token(config.ruijie_open_api_bootstrap_marker, config.ruijie_open_api_approval_reference)),'tenant_id_present':bool(config.ruijie_open_api_expected_tenant_id)},
         'flags':{'readonly_requested':config.ruijie_open_api_readonly_enabled,'live_transport_enabled':False,'production_create_enabled':False,'session_recovery_enabled':False},
         'network':{'expected_group_id':config.ruijie_open_api_group_id,'expected_name':config.ruijie_open_api_group_name,
             'region':config.ruijie_open_api_region,'tenant_status':'UNKNOWN','live_status':'UNKNOWN','fixture_status':'IMPLEMENTED_MOCK'},

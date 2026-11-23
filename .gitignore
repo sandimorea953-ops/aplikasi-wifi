@@ -11,5 +11,8 @@ node_modules/
 *.log
 backend/test-output/
 .private/
+*.sqlite
+*.sqlite3
 *.dump
 *.backup
+scratch/

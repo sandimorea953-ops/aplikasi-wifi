@@ -22,6 +22,15 @@ class StandbyLauncherTests(unittest.TestCase):
         env.update(BICONNECT_API_CO_ID_MODE='MOCK', BICONNECT_API_CO_ID_API_KEY='',
                    BICONNECT_API_CO_ID_WEBHOOK_SECRET='', BICONNECT_API_CO_ID_QUEUE_KEY='',
                    BICONNECT_API_CO_ID_APPROVAL_REFERENCE='', BICONNECT_API_CO_ID_EXPIRES_AT='')
+        backend_dir = str(SCRIPT.parents[1])
+        venv_site = str(SCRIPT.parents[1] / '.venv' / 'Lib' / 'site-packages')
+        current_pp = env.get('PYTHONPATH', '')
+        parts = [p for p in current_pp.split(os.pathsep) if p]
+        if backend_dir not in parts:
+            parts.insert(0, backend_dir)
+        if os.path.isdir(venv_site) and venv_site not in parts:
+            parts.insert(0, venv_site)
+        env['PYTHONPATH'] = os.pathsep.join(parts)
         return env
 
     def run_cli(self, *args):

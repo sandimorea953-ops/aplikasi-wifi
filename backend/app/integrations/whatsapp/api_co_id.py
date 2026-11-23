@@ -179,7 +179,9 @@ class LocalQueue:
 def create_ingress(config=None, queue=None, approval=None):
     """Only this app may be exposed by a future approved tunnel, not main app."""
     from app.core.config import Settings
-    config = config or Settings()
+    # Default ingress is denied and must not load workspace credential files at import.
+    # Approved callers supply their explicit configuration.
+    config = config or Settings(_env_file=None)
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
     @app.middleware('http')

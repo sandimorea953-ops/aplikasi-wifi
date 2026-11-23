@@ -225,3 +225,57 @@ test('M10 menu admin native read-only memakai autentikasi dashboard', async ({ p
   await page.getByRole('button', { name: 'Daftar Pesanan', exact: true }).click()
   await expect(page.getByText('Pesanan DATABASE: 1', { exact: true })).toBeVisible()
 })
+
+test('same-origin CF_Authorization cookie diteruskan ke /api/admin/me dan error 401 ditangani tanpa redirect 302', async ({ page, context }) => {
+  const apiHitsOnLoad: string[] = []
+  let accessRedirectHits = 0
+  await page.route('https://holy-flower-ec42.cloudflareaccess.com/**', async route => {
+    accessRedirectHits++
+    await route.abort()
+  })
+
+  await context.addCookies([{ name: 'CF_Authorization', value: 'valid-access-jwt-fixture', url: 'http://127.0.0.1:4175/' }])
+  let seenCookie = ''
+  let seenAuth = ''
+  await page.route('**/api/admin/**', async route => {
+    apiHitsOnLoad.push(route.request().url())
+    const headers = route.request().headers()
+    seenCookie = headers.cookie ?? ''
+    seenAuth = headers.authorization ?? ''
+    if (!seenCookie.includes('CF_Authorization=valid-access-jwt-fixture')) {
+      await route.fulfill({ status: 302, headers: { Location: 'https://holy-flower-ec42.cloudflareaccess.com/login' } })
+      return
+    }
+    if (seenAuth !== 'Basic ' + btoa('biconnect_ops:ValidTestPass123!')) {
+      await route.fulfill({ status: 401, json: { detail: 'Invalid admin credentials' } })
+      return
+    }
+    await route.fulfill({ json: { role: 'administrator', read_only: true, data_mode: 'operational' } })
+  })
+
+  // 1. Initial load must NOT make any automatic /api/admin/* call before login submit
+  await page.goto('/')
+  await expect(page.getByRole('heading', { name: 'Selamat datang kembali.' })).toBeVisible()
+  expect(apiHitsOnLoad).toEqual([])
+
+  // 2. Submit with valid Access cookie + wrong Basic password -> backend 401, NOT 302
+  await page.getByLabel('Nama pengguna').fill('biconnect_ops')
+  await page.getByLabel('Password admin').fill('wrong-password-123')
+  await page.getByRole('button', { name: 'Masuk ke Dashboard' }).click()
+  await expect(page.getByRole('alert')).toContainText('Sesi tidak valid. Silakan masuk kembali.')
+  expect(seenCookie).toContain('CF_Authorization=valid-access-jwt-fixture')
+  expect(seenAuth).toBe('Basic ' + btoa('biconnect_ops:wrong-password-123'))
+  expect(accessRedirectHits).toBe(0)
+
+  // 3. Submit when Access cookie missing -> 302 rejected without following redirect cross-origin
+  await context.clearCookies()
+  await page.getByRole('button', { name: 'Masuk ke Dashboard' }).click()
+  await expect(page.getByRole('alert')).toContainText('Sesi Cloudflare Access')
+  expect(accessRedirectHits).toBe(0)
+
+  // 4. Restore cookie and valid Basic credentials -> authenticated dashboard overview
+  await context.addCookies([{ name: 'CF_Authorization', value: 'valid-access-jwt-fixture', url: 'http://127.0.0.1:4175/' }])
+  await page.getByLabel('Password admin').fill('ValidTestPass123!')
+  await page.getByRole('button', { name: 'Masuk ke Dashboard' }).click()
+  await expect(page.getByRole('heading', { name: 'Overview operasional' })).toBeVisible()
+})

@@ -40,9 +40,9 @@ This checklist governs the formal transition of BiConnect from the **DOKU Sandbo
 ### Phase 3: DOKU Production Portal Configuration
 - [ ] Log in to DOKU Production Dashboard (`https://dashboard.doku.com`).
 - [ ] Register Notification URLs:
-  - **Checkout / QRIS Webhook:** `https://hotspot.biconnect.id/api/v1/payments/doku/notify`
-  - **SNAP Virtual Account Webhook:** `https://hotspot.biconnect.id/api/v1/payments/doku/snap-va/notify`
-- [ ] Register Redirect / Finish URL: `https://hotspot.biconnect.id/portal`
+  - **Checkout / QRIS Webhook:** `https://api.biconnect.click/api/v1/payments/doku/notify`
+  - **SNAP Virtual Account Webhook:** `https://api.biconnect.click/api/v1/payments/doku/snap-va/notify`
+- [ ] Register Redirect / Finish URL: `https://biconnect.click/portal`
 - [ ] Configure IP Whitelisting (if enforced by DOKU policy).
 - [ ] Ensure payment channels are active:
   - [ ] QRIS (Static & Dynamic)

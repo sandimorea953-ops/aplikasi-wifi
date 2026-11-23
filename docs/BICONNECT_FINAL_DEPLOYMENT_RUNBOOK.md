@@ -9,7 +9,7 @@
 ## 1. PRE-DEPLOYMENT PREREQUISITES
 
 1. **Domain & DNS:**
-   - Configure DNS A/AAAA records for `api.biconnect.id` pointing to host VPS public IP.
+   - Ensure `api.biconnect.click` / `admin.biconnect.click` are routed via Cloudflare Named Tunnel (`biconnect.click` zone).
    - Alternatively, configure Cloudflare Named Tunnel using `cloudflared tunnel run <tunnel-name>`.
 2. **Environment Configuration File (`deploy/production.env`):**
    ```bash
@@ -65,7 +65,7 @@
 
 3. **Verify Public Endpoints:**
    ```bash
-   curl -i https://api.biconnect.id/health
+   curl -i https://api.biconnect.click/health
    # Expected: HTTP/2 200 {"status":"ok"}
    ```
 
@@ -79,7 +79,7 @@ curl -X PUT https://chat.api.co.id/api/v1/public/webhooks/cmvxo1zx2t39jjk9geiife
   -H "Authorization: Bearer <API_KEY>" \
   -H "Content-Type: application/json" \
   -d '{
-    "url": "https://api.biconnect.id/webhooks/api-co-id/native",
+    "url": "https://api.biconnect.click/webhooks/api-co-id/native",
     "is_active": true,
     "events": ["message.received", "message.sent", "message.delivered", "message.read"]
   }'

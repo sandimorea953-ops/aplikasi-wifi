@@ -1,4 +1,5 @@
 import json
+import os
 import socket
 import subprocess
 import sys
@@ -80,7 +81,8 @@ class HttpsWorkflowTests(unittest.TestCase):
     @unittest.skipUnless(sys.platform == 'win32', 'Windows owned-child lifetime guard')
     def test_owned_cloudflared_job_cleanup_without_network(self):
         # Child is a sleeping Python fixture, not cloudflared; no public tunnel.
-        child = subprocess.Popen([getattr(sys, '_base_executable', sys.executable), '-c', 'import time;time.sleep(60)'],
+        py_exe = sys.executable if os.path.exists(sys.executable) else getattr(sys, '_base_executable', sys.executable)
+        child = subprocess.Popen([py_exe, '-c', 'import time;time.sleep(60)'],
                                  creationflags=subprocess.CREATE_NO_WINDOW)
         try:
             job = workflow.ChildJob(child)

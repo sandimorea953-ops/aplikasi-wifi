@@ -3,12 +3,12 @@ import uuid
 from datetime import datetime,timedelta,timezone
 from pydantic import BaseModel,ConfigDict,Field,field_validator,model_validator
 from typing import Literal
-from app.domain.packages import PACKAGES
+from app.domain.packages import ALL_PACKAGES, BOT_PACKAGES, PACKAGES
 from app.domain.interactive_messages import list_message,buttons_message,validate_wire
 from .api_co_id import ProviderProblem
 
 SCOPE='NATIVE_INTERACTIVE_INFORMATION_ONLY'
-PACKAGE_IDS={p.code:'pkg_'+p.code.lower() for p in PACKAGES}
+PACKAGE_IDS={p.code:'pkg_'+p.code.lower() for p in ALL_PACKAGES}
 MENU=[('menu_packages','Paket Internet'),('menu_buy','Beli Voucher'),('menu_quota','Cek Kuota'),
       ('menu_expiry','Masa Aktif'),('menu_devices','Perangkat / MAC'),('menu_history','Status & Riwayat'),
       ('menu_repurchase','Beli Lagi'),('menu_support','Bantuan Admin')]
@@ -36,12 +36,13 @@ class Inbound(BaseModel):
 def compose(event,state,*,at=None):
     """Pure allowlist; returns wire + state or denies. Never invokes purchase FSM."""
     at=at or datetime.now(timezone.utc)
-    phase='MENU';code=None;notice=None
+    phase='MENU';code=None;notice=None;catalog_packages=PACKAGES
     if event.kind=='TEXT':
         command=event.text.strip().lower()
         if command in ('stop','berhenti','unsubscribe'):raise ProviderProblem('RECIPIENT_OPTED_OUT')
-        if command in ('halo','hai','hi','menu','mulai','kembali','batal'):pass
+        if command in ('halo','hai','hi','menu','mulai','kembali','batal','p','ping','tes','test'):pass
         elif command in ('paket','katalog'):phase='PACKAGES'
+        elif command in ('paket bot','katalog bot','bot'):phase='PACKAGES';notice='BOT_CATALOG'
         elif command in ('bantuan','help'):phase='HELP'
         elif command in ('perangkat','perangkat saya','mac','cek perangkat','ajukan unbind'):
             phase='DEVICES'
@@ -80,13 +81,15 @@ def compose(event,state,*,at=None):
             [{'id':identifier(i),'title':title,'description':'Informasi saja; tanpa transaksi'} for i,title in MENU])
     elif phase=='PACKAGES':
         rows=[]
-        for p in sorted(PACKAGES,key=lambda p:p.quota_mb):
+        catalog_packages = BOT_PACKAGES if (state and state.get('catalog') == 'BOT') or (notice == 'BOT_CATALOG') else PACKAGES
+        for p in sorted(catalog_packages,key=lambda p:(p.quota_mb, p.duration_minutes, p.price_idr)):
             duration=f'{p.duration_minutes//1440} hari' if p.duration_minutes>=1440 else f'{p.duration_minutes//60} jam'
             rows.append({'id':identifier(PACKAGE_IDS[p.code]),'title':f'{p.quota_mb//1024} GB / {duration}',
                          'description':f'Rp{p.price_idr:,}'.replace(',','.')+f' / {p.max_devices} perangkat'+(' / MOCK ONLY' if p.mock_only else '')})
-        wire=list_message('Delapan paket BiConnect, 5 Mbps. Informasi katalog; bukan aktivasi layanan.',rows,'Pilih Paket')
+        title_hdr = f'{len(catalog_packages)} paket BiConnect, 5 Mbps. Informasi katalog; bukan aktivasi layanan.' if len(catalog_packages) != 8 else 'Delapan paket BiConnect, 5 Mbps. Informasi katalog; bukan aktivasi layanan.'
+        wire=list_message(title_hdr,rows,'Pilih Paket')
     elif phase=='DETAIL':
-        p=next((p for p in PACKAGES if p.code==code),None)
+        p=next((p for p in ALL_PACKAGES if p.code==code),None)
         if p is None:raise ProviderProblem('PACKAGE_UNAVAILABLE')
         duration=f'{p.duration_minutes//1440} hari' if p.duration_minutes>=1440 else f'{p.duration_minutes//60} jam'
         body=f'{p.code}: {p.quota_mb//1024} GB / {duration} / Rp{p.price_idr:,} / {p.max_devices} perangkat / 5 Mbps.'.replace(',','.')
@@ -102,4 +105,5 @@ def compose(event,state,*,at=None):
     wire=validate_wire(wire)
     return wire,{'context':context,'phase':phase,'actions':actions,'reply_kind':'LIST_REPLY' if wire['type']=='list' else 'BUTTON_REPLY',
                  'expires_at':(at+timedelta(minutes=10)).isoformat(),
-                 'legacy':[p.code for p in PACKAGES] if phase=='PACKAGES' else [] if phase=='MENU' else state.get('legacy',[]) if state else []}
+                 'catalog':'BOT' if catalog_packages==BOT_PACKAGES else 'LEGACY',
+                 'legacy':[p.code for p in catalog_packages] if phase=='PACKAGES' else [] if phase=='MENU' else state.get('legacy',[]) if state else []}

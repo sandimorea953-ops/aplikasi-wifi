@@ -58,19 +58,41 @@ _active_sessions: dict[str, CustomerSessionRouter] = {}
 
 
 class WamidTracker:
-    """Tracks processed message IDs with TTL and bounded capacity."""
+    """Tracks processed message IDs with durable SQLite dedup, TTL, and bounded memory cache."""
 
     def __init__(self, ttl_seconds: float = 86400.0, max_capacity: int = 20000):
         self.ttl_seconds = ttl_seconds
         self.max_capacity = max_capacity
         self._wamids: dict[str, float] = {}
 
-    def is_duplicate_or_record(self, wamid: str) -> bool:
+    def is_duplicate_or_record(
+        self,
+        wamid: str,
+        customer_phone: str = "",
+        persist: bool = True,
+    ) -> bool:
         now = time.time()
         if wamid in self._wamids:
             ts = self._wamids[wamid]
             if now - ts <= self.ttl_seconds:
                 return True
+
+        if persist and wamid:
+            try:
+                from app.domain.customer_store import get_customer_store
+
+                is_dup = get_customer_store().record_inbound_wamid_if_new(
+                    wamid=wamid,
+                    customer_phone=customer_phone,
+                    ttl_seconds=self.ttl_seconds,
+                )
+                self._wamids[wamid] = now
+                if is_dup:
+                    return True
+                return False
+            except Exception as exc:
+                logger.warning("Durable WAMID dedup fallback to memory: %s", type(exc).__name__)
+
         self._wamids[wamid] = now
         if len(self._wamids) > self.max_capacity:
             cutoff = now - self.ttl_seconds
@@ -154,7 +176,14 @@ _wamid_tracker = WamidTracker()
 _rate_limiter = CustomerRateLimiter()
 
 
-def reset_webhook_state():
+def reset_in_memory_webhook_cache():
+    """Clears in-memory session and WAMID caches while leaving SQLite vault intact (for restart recovery tests)."""
+    _active_sessions.clear()
+    _wamid_tracker.clear()
+    _rate_limiter.reset()
+
+
+def reset_webhook_state(clear_persistent_test_state: bool = True):
     """Reset webhook in-memory counters, rate limiters, sessions, and deduplication for testing."""
     global _total_outbound_sent, _total_interactive_sent, _total_text_fallback_sent
     global _total_rate_limited, _total_inbound_processed, _cost_alert_triggered
@@ -167,6 +196,13 @@ def reset_webhook_state():
     _active_sessions.clear()
     _wamid_tracker.clear()
     _rate_limiter.reset()
+    if clear_persistent_test_state:
+        try:
+            from app.domain.customer_store import get_customer_store
+
+            get_customer_store().clear_webhook_runtime_for_test()
+        except Exception:
+            pass
 
 
 def _post_with_retry(
@@ -233,20 +269,88 @@ def _audit_log(
         pass
 
 
+_MAX_ACTIVE_SESSIONS = 5000
+
+
+def _hydrate_router_from_store(router_obj: CustomerSessionRouter, recipient_digits: str) -> None:
+    """Restores persisted WhatsApp FSM session state from SQLite on cold cache / restart."""
+    try:
+        saved = router_obj.store.load_customer_session(recipient_digits)
+        if not saved:
+            return
+        from app.domain.packages import get_package_by_code
+
+        router_obj.state = saved.get("state") or "MENU"
+        pkg_code = saved.get("current_package_code")
+        if pkg_code:
+            router_obj.last_selected_pkg = get_package_by_code(pkg_code)
+        order_id = saved.get("current_order_id")
+        if order_id:
+            router_obj.current_order = router_obj.store.get_order(order_id)
+        router_obj.pending_unbind_voucher = saved.get("pending_unbind_voucher")
+        router_obj.pending_unbind_mac = saved.get("pending_unbind_mac")
+        router_obj.last_unbind_req_id = saved.get("last_unbind_req_id")
+        router_obj.last_unbind_voucher = saved.get("last_unbind_voucher")
+        router_obj.last_activity_time = float(saved.get("last_activity_time") or time.time())
+
+        if router_obj.state == "MENU":
+            router_obj.last_interactive = router_obj.get_menu_interactive()
+        elif router_obj.state == "CATALOG":
+            router_obj.last_interactive = router_obj.get_packages_interactive()
+        elif router_obj.state == "PACKAGE_DETAIL" and router_obj.last_selected_pkg is not None:
+            router_obj.last_interactive = router_obj.get_detail_interactive(router_obj.last_selected_pkg)
+        elif router_obj.state == "PURCHASE" and router_obj.last_selected_pkg is not None:
+            router_obj.last_interactive = router_obj.get_buy_simulation_interactive()
+        elif router_obj.state == "WAITING_PAYMENT":
+            router_obj.last_interactive = router_obj.get_waiting_payment_interactive()
+    except Exception as exc:
+        logger.warning("Session hydration fallback for %s: %s", _mask_phone(recipient_digits), type(exc).__name__)
+
+
+def _persist_router_state(recipient_digits: str, router_obj: CustomerSessionRouter) -> None:
+    """Persists WhatsApp FSM session state into SQLite so restarts recover mid-flow."""
+    try:
+        router_obj.store.save_customer_session(
+            customer_phone=recipient_digits,
+            state=router_obj.state,
+            current_package_code=router_obj.last_selected_pkg.code if router_obj.last_selected_pkg else None,
+            current_order_id=router_obj.current_order.order_id if router_obj.current_order else None,
+            pending_unbind_voucher=router_obj.pending_unbind_voucher,
+            pending_unbind_mac=router_obj.pending_unbind_mac,
+            last_unbind_req_id=router_obj.last_unbind_req_id,
+            last_unbind_voucher=router_obj.last_unbind_voucher,
+            last_activity_time=router_obj.last_activity_time,
+        )
+    except Exception as exc:
+        logger.warning("Session persistence warning for %s: %s", _mask_phone(recipient_digits), type(exc).__name__)
+
+
 def get_or_create_router(
     recipient_e164: str,
     max_outbound: int = 60,
     unlimited: bool = False,
+    allow_simulated_payment: bool = False,
+    settings: Settings | None = None,
 ) -> CustomerSessionRouter:
     clean = re.sub(r"\D", "", recipient_e164)
     if clean not in _active_sessions:
-        _active_sessions[clean] = CustomerSessionRouter(
+        if len(_active_sessions) >= _MAX_ACTIVE_SESSIONS:
+            # Evict oldest inserted session cleanly to prevent unbounded heap growth
+            _active_sessions.pop(next(iter(_active_sessions)))
+        router_obj = CustomerSessionRouter(
             recipient=clean,
             max_outbound=max_outbound,
             unlimited=unlimited,
+            allow_simulated_payment=allow_simulated_payment,
+            settings=settings,
         )
+        _hydrate_router_from_store(router_obj, clean)
+        _active_sessions[clean] = router_obj
     else:
         _active_sessions[clean].unlimited = unlimited
+        _active_sessions[clean].allow_simulated_payment = allow_simulated_payment
+        if settings is not None:
+            _active_sessions[clean].settings = settings
     return _active_sessions[clean]
 
 
@@ -290,16 +394,27 @@ def get_pilot_budget_status(settings: Settings | None = None) -> dict:
 def api_co_id_webhook_health(settings: Settings = Depends(get_config)):
     """Health check endpoint for API.CO.ID webhook integration."""
     from app.services.reminder_service import ReminderSchedulerWorker
+    from app.services.whatsapp_health import WhatsAppReliabilityMonitor
+
     worker = ReminderSchedulerWorker.get_instance()
+    mode_upper = (settings.api_co_id_mode or "MOCK").upper()
+    sender_ok = bool(settings.api_co_id_sender_e164)
+    secret_ok = bool(settings.api_co_id_webhook_secret)
+    phone_id_ok = bool(settings.api_co_id_phone_number_id)
+    readiness = WhatsAppReliabilityMonitor(settings=settings).get_readiness_report(probe_provider=False)
+    live_cfg_ready = mode_upper == "MOCK" or (sender_ok and secret_ok and phone_id_ok)
     return {
-        "status": "ready",
+        "status": "ready" if live_cfg_ready else "degraded",
+        "overall_24_7_status": readiness.get("overall_status"),
         "service": "BiConnect API.CO.ID Native Webhook",
-        "sender_configured": bool(settings.api_co_id_sender_e164),
-        "secret_configured": bool(settings.api_co_id_webhook_secret),
+        "sender_configured": sender_ok,
+        "secret_configured": secret_ok,
         "phone_number_id": settings.api_co_id_phone_number_id,
         "mode": settings.api_co_id_mode,
         "outbound_limit_mode": getattr(settings, "api_co_id_outbound_limit_mode", "LIMITED_PILOT"),
         "pilot_budget": get_pilot_budget_status(settings),
+        "worker_alive": readiness["worker"].get("worker_alive"),
+        "outbox_stats": readiness["worker"].get("outbox_stats"),
         "reminder_scheduler": worker.get_status(),
     }
 
@@ -360,8 +475,10 @@ def process_api_co_id_webhook(
     if not event or not isinstance(event, str):
         raise HTTPException(status_code=422, detail="Missing or invalid event field")
 
-    # Ignore delivery and read receipts
+    # Ignore delivery and read receipts (log failures clearly for ops observability)
     if event in ("message.sent", "message.delivered", "message.read", "message.failed"):
+        if event == "message.failed":
+            logger.warning("WHATSAPP_DELIVERY_FAILED_RECEIPT corr_id=%s", corr_id)
         _audit_log("PARSE_PAYLOAD", "STATUS_RECEIPT_IGNORED", {"event": event}, corr_id=corr_id, error_code=200)
         return {"status": "IGNORED", "reason": "status_receipt", "event": event}
 
@@ -387,7 +504,8 @@ def process_api_co_id_webhook(
 
     clean_customer = re.sub(r"\D", "", customer_phone)
 
-    # 6. Self-Message / Webhook Loop Prevention
+    # 6. Self-Message / Webhook Loop Prevention. This is a non-mutating check,
+    # so perform it before pilot allowlist rejection (and preserve echo status).
     sender_e164 = settings.api_co_id_sender_e164.get_secret_value() if settings.api_co_id_sender_e164 else None
     clean_sender = re.sub(r"\D", "", sender_e164) if sender_e164 else ""
     if clean_sender and clean_customer == clean_sender:
@@ -397,13 +515,36 @@ def process_api_co_id_webhook(
         }, corr_id=corr_id, error_code="LOOP_PREVENTED")
         return {"status": "IGNORED", "reason": "self_message_loop_prevention"}
 
+    # Pilot traffic from outside the single authorized test recipient must not
+    # create deduplication records or mutate a customer FSM session. Checking
+    # only at outbound dispatch would still let arbitrary signed senders alter
+    # persistent state.
+    mode_upper = (settings.api_co_id_mode or "MOCK").upper()
+    if mode_upper == "PILOT":
+        allowed_recipient = (
+            settings.api_co_id_test_recipient.get_secret_value()
+            if settings.api_co_id_test_recipient
+            else None
+        )
+        clean_allowed_recipient = re.sub(r"\D", "", allowed_recipient or "")
+        if not clean_allowed_recipient:
+            _audit_log("INBOUND_INGEST", "INBOUND_BLOCKED_ALLOWLIST_MISSING", {
+                "sender": _mask_phone(clean_customer),
+            }, corr_id=corr_id, error_code="ALLOWLIST_MISSING")
+            return {"status": "ok", "message": "ignored_unapproved_recipient", "outbound": "blocked_allowlist_missing"}
+        if clean_customer != clean_allowed_recipient:
+            _audit_log("INBOUND_INGEST", "INBOUND_BLOCKED_ALLOWLIST", {
+                "sender": _mask_phone(clean_customer),
+            }, corr_id=corr_id, error_code="ALLOWLIST_BLOCKED")
+            return {"status": "ok", "message": "ignored_unapproved_recipient", "outbound": "blocked_allowlist"}
+
     _total_inbound_processed += 1
 
     # 7. Deduplication Check with WAMID Tracker
     wamid = raw.get("id") or data.get("message_id") or uuid.uuid4().hex
     wamid_hash = _hash_id(wamid)
 
-    if _wamid_tracker.is_duplicate_or_record(wamid):
+    if _wamid_tracker.is_duplicate_or_record(wamid, customer_phone=clean_customer):
         _audit_log("DEDUPLICATION", "INBOUND_MESSAGE_DUPLICATE_SKIPPED", {"wamid_hash": wamid_hash}, corr_id=corr_id)
         return {"status": "duplicate", "wamid_hash": wamid_hash}
 
@@ -465,12 +606,13 @@ def process_api_co_id_webhook(
 
     # 9. Process through CustomerSessionRouter
     is_unlimited = getattr(settings, "api_co_id_outbound_limit_mode", "LIMITED_PILOT") == "UNLIMITED"
-    session_router = get_or_create_router(clean_customer, unlimited=is_unlimited)
+    session_router = get_or_create_router(clean_customer, unlimited=is_unlimited, settings=settings)
     reply_text, reply_phase, new_state = session_router.process_input(
         text=raw_text,
         selected_id=selected_id,
     )
     interactive_payload = session_router.get_current_interactive()
+    _persist_router_state(clean_customer, session_router)
 
     _audit_log("FSM_ROUTE", "FSM_ROUTER_RESULT", {
         "wamid_hash": wamid_hash,
@@ -484,9 +626,22 @@ def process_api_co_id_webhook(
     # 10. Outbound Response Handling
     outbound_status = "NOT_ATTEMPTED"
     if reply_text or interactive_payload:
-        # Check recipient allowlist (if configured)
+        mode_upper = (settings.api_co_id_mode or "MOCK").upper()
+
+        # Check recipient allowlist in PILOT mode (fail-closed if unconfigured)
         allowed_recipient = settings.api_co_id_test_recipient.get_secret_value() if settings.api_co_id_test_recipient else None
-        if allowed_recipient and clean_customer != re.sub(r"\D", "", allowed_recipient):
+        if mode_upper == "PILOT" and (not allowed_recipient or not allowed_recipient.strip()):
+            _audit_log("OUTBOUND_DISPATCH", "OUTBOUND_BLOCKED_ALLOWLIST_MISSING", {
+                "wamid_hash": wamid_hash,
+                "sender": _mask_phone(clean_customer),
+                "reason": "pilot_allowlist_not_configured",
+            }, corr_id=corr_id, error_code="ALLOWLIST_MISSING")
+            return {
+                "status": "ok",
+                "message": "processed_inbound",
+                "outbound": "blocked_allowlist_missing",
+            }
+        if mode_upper == "PILOT" and allowed_recipient and clean_customer != re.sub(r"\D", "", allowed_recipient):
             _audit_log("OUTBOUND_DISPATCH", "OUTBOUND_BLOCKED_ALLOWLIST", {
                 "wamid_hash": wamid_hash,
                 "sender": _mask_phone(clean_customer),
@@ -498,9 +653,12 @@ def process_api_co_id_webhook(
                 "outbound": "blocked_allowlist",
             }
 
-        # Check mode: PILOT vs MOCK
-        if settings.api_co_id_mode == "PILOT" and not dry_run:
+        # Check mode: PILOT or LIVE vs MOCK
+        if mode_upper in ("PILOT", "LIVE") and not dry_run:
             limit_mode = getattr(settings, "api_co_id_outbound_limit_mode", "LIMITED_PILOT")
+            if mode_upper == "LIVE" and limit_mode == "LIMITED_PILOT":
+                # In LIVE commerce mode, enforce per-customer & global rate limits instead of static 3-reply cap
+                limit_mode = "UNLIMITED"
 
             # A. LIMITED_PILOT Mode: Enforce fixed pilot budget
             if limit_mode == "LIMITED_PILOT":
@@ -544,8 +702,6 @@ def process_api_co_id_webhook(
                         "outbound_status": "RATE_LIMITED",
                         "reason": reason,
                     }
-
-            # Cost alert checked after incrementing outbound count
 
             # Real send via API.CO.ID HTTP API
             sender_e164 = settings.api_co_id_sender_e164.get_secret_value() if settings.api_co_id_sender_e164 else None
@@ -673,8 +829,26 @@ async def api_co_id_webhook_events(
     settings: Settings = Depends(get_config),
 ):
     """API.CO.ID Webhook POST endpoint for inbound WhatsApp messages."""
+    mode_upper = (settings.api_co_id_mode or "MOCK").upper()
+    if mode_upper == "LIVE":
+        # Broad commerce/live mode is outside the bounded informational pilot.
+        raise HTTPException(status_code=503, detail="API.CO.ID LIVE mode is not available on this webhook")
+    if mode_upper == "PILOT" and settings.api_co_id_native_enabled:
+        if settings.api_co_id_native_webhook_mode != "PILOT":
+            raise HTTPException(status_code=503, detail="Durable API.CO.ID pilot webhook is disabled")
+        from app.integrations.whatsapp.api_co_id_durable_pilot import receive_webhook
+        result = await receive_webhook(request, settings)
+        return JSONResponse(status_code=200, content=result, headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+    if settings.environment == "production" and mode_upper == "PILOT":
+        raise HTTPException(status_code=503, detail="Production API.CO.ID PILOT requires the durable native pipeline")
     corr_id = uuid.uuid4().hex[:8]
-    raw_body = await request.body()
+    body_buf = bytearray()
+    async for chunk in request.stream():
+        if len(body_buf) + len(chunk) > 65536:
+            _audit_log("INBOUND_INGEST", "WEBHOOK_PAYLOAD_TOO_LARGE", {"size": len(body_buf) + len(chunk)}, corr_id=corr_id, error_code=413)
+            raise HTTPException(status_code=413, detail="Payload exceeds 64KB limit")
+        body_buf.extend(chunk)
+    raw_body = bytes(body_buf)
     dry_run_flag = (x_dry_run or "").lower() in ("true", "1", "yes")
     result = process_api_co_id_webhook(
         raw_body=raw_body,

@@ -11,6 +11,7 @@ from app.api.doku import router as doku_router
 from app.api.ruijie_mock import router as ruijie_router
 from app.api.admin import router as admin_router
 from app.core.admin_auth import AdminAuthLimiter
+from app.core.api_security import OriginBoundaryMiddleware
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
@@ -18,18 +19,28 @@ from urllib.parse import urlsplit
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
+    import logging
+    import os
     config = settings if settings is not None else get_settings()
+    startup_logger = logging.getLogger("biconnect.startup")
 
     @asynccontextmanager
     async def lifespan(application):
-        if config.environment != "test":
+        if config.environment == "production":
+            ok, issues = config.validate_production_readiness()
+            if not ok:
+                startup_logger.warning("Production readiness issues detected: %s", "; ".join(issues))
+            else:
+                startup_logger.info("BiConnect production configuration readiness checks PASSED.")
+        embedded_worker = os.getenv("BICONNECT_EMBEDDED_WORKER", "true").lower() == "true"
+        if config.environment != "test" and embedded_worker:
             try:
                 from app.services.reminder_service import ReminderSchedulerWorker
                 worker = ReminderSchedulerWorker.get_instance()
                 worker.start(interval_seconds=60)
                 application.state.reminder_worker = worker
-            except Exception:
-                pass
+            except Exception as exc:
+                startup_logger.warning("Embedded reminder worker failed to start cleanly: %s", type(exc).__name__)
         yield
         if config.environment != "test":
             worker = getattr(application.state, "reminder_worker", None)
@@ -39,24 +50,29 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if engine is not None:
             engine.dispose()
 
-    application = FastAPI(title=config.app_name, version="0.3.0", docs_url="/docs", lifespan=lifespan,
-                          description="Order API. Midtrans: /payments/docs. DOKU simulator: /doku/docs. Ruijie mock: /ruijie/docs")
+    is_prod = config.environment == "production"
+    docs_path = None if is_prod else "/docs"
+    redoc_path = None if is_prod else "/redoc"
+    openapi_path = None if is_prod else "/openapi.json"
+    app_desc = "BiConnect API" if is_prod else "Order API. Midtrans: /payments/docs. DOKU simulator: /doku/docs. Ruijie mock: /ruijie/docs"
+    application = FastAPI(title=config.app_name, version="0.3.0", docs_url=docs_path, redoc_url=redoc_path, openapi_url=openapi_path, lifespan=lifespan,
+                          description=app_desc)
     application.state.settings = config
     configure_database(application, config)
     application.include_router(router)
     application.include_router(orders_router)
-    payments = FastAPI(title="BiConnect QRIS Sandbox", version="0.3.0")
+    payments = FastAPI(title="BiConnect QRIS Sandbox", version="0.3.0", docs_url=docs_path, redoc_url=redoc_path, openapi_url=openapi_path)
     payments.state = application.state
     payments.include_router(payments_router)
     application.mount("/payments", payments)
-    doku = FastAPI(title="BiConnect DOKU local simulator and Sandbox foundations", version="0.1.0")
+    doku = FastAPI(title="BiConnect DOKU local simulator and Sandbox foundations", version="0.1.0", docs_url=docs_path, redoc_url=redoc_path, openapi_url=openapi_path)
     doku.state = application.state
     doku.include_router(doku_router)
     from app.api.doku_webhook import router as doku_webhook_router
     doku.include_router(doku_webhook_router)
     application.include_router(doku_webhook_router, include_in_schema=False)
     application.mount("/doku", doku)
-    ruijie = FastAPI(title="BiConnect Ruijie mock vouchers - no active hotspot access", version="0.1.0")
+    ruijie = FastAPI(title="BiConnect Ruijie mock vouchers - no active hotspot access", version="0.1.0", docs_url=docs_path, redoc_url=redoc_path, openapi_url=openapi_path)
     ruijie.state = application.state
     ruijie.include_router(ruijie_router)
     application.mount("/ruijie", ruijie)
@@ -95,6 +111,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     admin.include_router(communications_router)
     from app.api.interactive_admin import router as interactive_admin_router
     admin.include_router(interactive_admin_router)
+    from app.api.network_controller import admin_router as network_controller_admin_router, ingest_router as network_controller_ingest_router
+    admin.include_router(network_controller_admin_router)
+    application.include_router(network_controller_ingest_router, include_in_schema=False)
     application.mount("/admin", admin)
     from app.api.bot import router as bot_router
     bot_app = FastAPI(title="BiConnect local bot simulator",docs_url=None,redoc_url=None,openapi_url=None)
@@ -126,6 +145,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     bot_app.middleware("http")(admin_headers)
     bot_app.exception_handler(RequestValidationError)(admin_validation_error)
     application.mount("/bot",bot_app)
+    application.add_middleware(OriginBoundaryMiddleware, environment=config.environment)
     return application
 
 

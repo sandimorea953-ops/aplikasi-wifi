@@ -19,6 +19,8 @@ router = APIRouter(prefix="/orders", tags=["orders"])
 
 
 def caller_scope(request: Request, x_api_key: str = Header(default="")) -> str:
+    if getattr(request.app.state.settings, "stop_sale_enabled", False):
+        raise HTTPException(503, "Voucher sales temporarily paused by operator stop-sale switch")
     key = request.app.state.settings.order_api_key
     if key is None or len(key.get_secret_value()) < 32:
         raise HTTPException(503, "Order API authentication is not configured")

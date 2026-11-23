@@ -353,8 +353,21 @@ class WhatsAppInteractiveEndToEndTests(unittest.TestCase):
         self.assertEqual(state, "PURCHASE")
         self.assertEqual(r.get_current_interactive()["type"], "button")
 
-        # 5. Tap btn_confirm_pay -> Payment Confirmed & Voucher Demo Buttons
+        # 5. Tap btn_confirm_pay -> Waiting Payment with DOKU Checkout / QRIS
         txt, phase, state = r.process("", selected_id="btn_confirm_pay")
+        self.assertEqual(phase, "WAITING_PAYMENT_REPLY")
+        self.assertEqual(state, "WAITING_PAYMENT")
+        self.assertEqual(r.get_current_interactive()["type"], "button")
+
+        # Simulate authoritative payment confirmation
+        from app.domain.order_snapshot import OrderStatus, PaymentStatus, VoucherSnapshot
+        paid_order = r.current_order.with_status(OrderStatus.FULFILLED, PaymentStatus.PAID)
+        r.store.save_order(paid_order)
+        voucher = VoucherSnapshot.from_order(paid_order)
+        r.store.save_voucher(voucher, r.recipient, r.current_order.order_id)
+
+        # Tap btn_check_payment -> Payment Confirmed & Voucher Issued
+        txt, phase, state = r.process("", selected_id="btn_check_payment")
         self.assertEqual(phase, "PAYMENT_CONFIRMED_REPLY")
         self.assertIn(state, ("PAYMENT_CONFIRMED", "PAYMENT_MOCK"))
         self.assertEqual(r.get_current_interactive()["type"], "button")
@@ -399,6 +412,7 @@ class WhatsAppInteractiveEndToEndTests(unittest.TestCase):
             database_url=None,
             api_co_id_webhook_secret=SecretStr(self.secret),
             api_co_id_mode="PILOT",
+            api_co_id_native_enabled=False,
             api_co_id_sender_e164=SecretStr(self.sender),
             api_co_id_test_recipient=SecretStr(self.test_recipient),
             api_co_id_phone_number_id=self.phone_id,
@@ -462,6 +476,7 @@ class WhatsAppInteractiveEndToEndTests(unittest.TestCase):
             database_url=None,
             api_co_id_webhook_secret=SecretStr(self.secret),
             api_co_id_mode="PILOT",
+            api_co_id_native_enabled=False,
             api_co_id_sender_e164=SecretStr(self.sender),
             api_co_id_test_recipient=SecretStr(self.test_recipient),
             api_co_id_phone_number_id=self.phone_id,
@@ -595,10 +610,23 @@ class WhatsAppInteractiveEndToEndTests(unittest.TestCase):
         btn_ids = [b["reply"]["id"] for b in interactive["action"]["buttons"]]
         self.assertEqual(btn_ids, ["btn_confirm_pay", "btn_change_pkg", "btn_cancel"])
 
-        # ONLY upon tapping Konfirmasi does voucher get generated
+        # Tapping Konfirmasi sets WAITING_PAYMENT and STILL MUST NOT issue voucher
         txt_pay, phase_pay, state_pay = r.process("", selected_id="btn_confirm_pay")
-        self.assertIn(state_pay, ("PAYMENT_CONFIRMED", "PAYMENT_MOCK"))
-        self.assertEqual(phase_pay, "PAYMENT_CONFIRMED_REPLY")
+        self.assertEqual(state_pay, "WAITING_PAYMENT")
+        self.assertEqual(phase_pay, "WAITING_PAYMENT_REPLY")
+        self.assertIsNone(r.active_demo_voucher)
+
+        # Authoritative payment confirmation in store
+        from app.domain.order_snapshot import OrderStatus, PaymentStatus, VoucherSnapshot
+        paid_order = r.current_order.with_status(OrderStatus.FULFILLED, PaymentStatus.PAID)
+        r.store.save_order(paid_order)
+        voucher = VoucherSnapshot.from_order(paid_order)
+        r.store.save_voucher(voucher, r.recipient, r.current_order.order_id)
+
+        # Checking payment fulfills voucher
+        txt_check, phase_check, state_check = r.process("", selected_id="btn_check_payment")
+        self.assertIn(state_check, ("PAYMENT_CONFIRMED", "PAYMENT_MOCK"))
+        self.assertEqual(phase_check, "PAYMENT_CONFIRMED_REPLY")
         self.assertIsNotNone(r.active_demo_voucher)
         self.assertTrue(r.active_demo_voucher["code"].startswith("VC-"))
 
@@ -617,6 +645,7 @@ class WhatsAppInteractiveEndToEndTests(unittest.TestCase):
             database_url=None,
             api_co_id_webhook_secret=SecretStr(self.secret),
             api_co_id_mode="PILOT",
+            api_co_id_native_enabled=False,
             api_co_id_sender_e164=SecretStr(self.sender),
             api_co_id_test_recipient=SecretStr(self.test_recipient),
             api_co_id_phone_number_id=self.phone_id,

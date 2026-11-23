@@ -25,7 +25,7 @@ class OrderTests(unittest.TestCase):
     postgres_url = None
 
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
+        self.temp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(self.temp.cleanup)
         if self.postgres_url:
             self.engine = create_engine(self.postgres_url, hide_parameters=True)

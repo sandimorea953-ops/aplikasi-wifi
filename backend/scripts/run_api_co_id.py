@@ -7,6 +7,9 @@ import time
 
 BACKEND = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BACKEND))
+_VENV_SITE = BACKEND / ".venv" / "Lib" / "site-packages"
+if _VENV_SITE.is_dir() and str(_VENV_SITE) not in sys.path:
+    sys.path.insert(0, str(_VENV_SITE))
 
 
 class LauncherProblem(Exception):
@@ -151,7 +154,7 @@ def serve(app, port, duration, stop_event=None):
 def safe_failure(error, standby=False):
     code = 'STANDBY_STARTUP_FAILED' if standby else 'API_CO_ID_STARTUP_FAILED'
     result = {'code': code}
-    if isinstance(error, LauncherProblem) and str(error) in {
+    if (isinstance(error, LauncherProblem) or error.__class__.__name__ == 'LauncherProblem') and str(error) in {
         'PRIVATE_ENV_FILE_REQUIRED', 'INVALID_LISTENER_LIMITS', 'PORT_UNAVAILABLE'}:
         result['code'] = str(error)
     else:

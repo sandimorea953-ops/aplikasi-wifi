@@ -121,7 +121,7 @@ docker exec -i biconnect-backend curl -s http://127.0.0.1:8000/health
 # Response: {"status":"ok"}
 
 # Periksa endpoint publik melalui reverse proxy
-curl -s https://api.biconnect.id/health
+curl -s https://api.biconnect.click/health
 ```
 
 ---

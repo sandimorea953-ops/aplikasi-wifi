@@ -13,6 +13,7 @@ Invariants:
 - Never mark PAID on unverified payloads or invalid signatures
 """
 from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
 import json
 import logging
 import re
@@ -58,6 +59,31 @@ def extract_order_id_from_invoice(invoice: str) -> str:
     return invoice
 
 
+_TERMINAL_NON_PAYABLE_STATES = {
+    OrderStatus.CANCELLED,
+    OrderStatus.REFUND_REQUESTED,
+    OrderStatus.REFUND_PENDING,
+    OrderStatus.REFUND_PROOF_SUBMITTED,
+    OrderStatus.REFUND_VERIFIED,
+    OrderStatus.REFUNDED,
+    OrderStatus.REFUND_FAILED,
+    OrderStatus.FULFILLMENT_MISMATCH,
+}
+
+
+def _parse_exact_idr_amount(raw_amount: Any) -> Decimal | None:
+    """Parses raw amount strictly without float rounding or silent fractional truncation."""
+    if raw_amount is None or isinstance(raw_amount, bool):
+        return None
+    try:
+        dec = Decimal(str(raw_amount).strip())
+    except (InvalidOperation, ValueError):
+        return None
+    if not dec.is_finite() or dec != dec.to_integral_value():
+        return None
+    return dec
+
+
 # =============================================================================
 # CORE SYNCHRONOUS PROCESSORS
 # =============================================================================
@@ -84,9 +110,14 @@ def process_checkout_notification(
     # 1. Cryptographic Signature Verification
     if client_id and secret:
         if not verify_checkout_notification(raw_body, headers, target_path, client_id, secret):
-            # Try alternate mounted path if proxy changed url
-            alt_path = "/checkout/notifications" if target_path != "/checkout/notifications" else "/api/v1/payments/doku/notify"
-            if not verify_checkout_notification(raw_body, headers, alt_path, client_id, secret):
+            # Try alternate mounted path if proxy or reverse-proxy changed url
+            alt_paths = ["/checkout/notifications", "/api/v1/payments/doku/notify", "/doku/webhook", "/doku/notify"]
+            verified = False
+            for p in alt_paths:
+                if p != target_path and verify_checkout_notification(raw_body, headers, p, client_id, secret):
+                    verified = True
+                    break
+            if not verified:
                 logger.warning("REJECTED: Invalid DOKU Checkout HMAC-SHA256 signature")
                 raise HTTPException(403, "Invalid webhook signature")
 
@@ -118,32 +149,42 @@ def process_checkout_notification(
         logger.info(f"Idempotent: Order {order_id} already marked PAID. Returning HTTP 200.")
         return {"status": "SUCCESS", "message": "Already processed", "order_id": order_id}
 
+    if order.order_status in _TERMINAL_NON_PAYABLE_STATES or order.payment_status == PaymentStatus.EXPIRED:
+        logger.warning(f"Rejected webhook for terminal/non-payable order {order_id} ({order.order_status.value})")
+        raise HTTPException(409, f"Order {order_id} is in terminal state {order.order_status.value}")
+
     # Only SUCCESS marks order PAID
     if tx_status != "SUCCESS":
         logger.warning(f"Non-success status received ({tx_status}) for order {order_id}. Ignored.")
         return {"status": "IGNORED", "message": f"Status {tx_status} does not finalize order"}
 
-    # Exact IDR amount matching
-    if int(amount_paid) != order.price_idr:
+    raw_currency = (
+        order_data.get("currency")
+        or transaction_data.get("currency")
+        or data.get("currency")
+        or ""
+    )
+    if raw_currency and str(raw_currency).strip().upper() != "IDR":
+        logger.critical(f"SECURITY ALERT: Currency mismatch for order {order_id}: {raw_currency}")
+        mismatch_order = order.with_status(OrderStatus.FULFILLMENT_MISMATCH, PaymentStatus.FAILED)
+        store.save_order(mismatch_order)
+        raise HTTPException(409, "Payment currency mismatch")
+
+    # Exact IDR amount matching (reject decimals or non-matching amounts)
+    parsed_amount = _parse_exact_idr_amount(amount_paid)
+    if parsed_amount is None or parsed_amount != Decimal(order.price_idr):
         logger.critical(
             f"SECURITY ALERT: Amount mismatch for order {order_id}! "
-            f"Expected Rp{order.price_idr}, received Rp{amount_paid}"
+            f"Expected Rp{order.price_idr}, received {amount_paid}"
         )
         mismatch_order = order.with_status(OrderStatus.FULFILLMENT_MISMATCH, PaymentStatus.FAILED)
         store.save_order(mismatch_order)
         raise HTTPException(409, "Payment amount mismatch")
 
-    # 4. Atomic Transition to PAID & Fulfillment
-    paid_order = order.with_status(OrderStatus.FULFILLED, PaymentStatus.PAID)
-    store.save_order(paid_order)
-
-    # Issue Voucher if not already issued
-    existing_voucher = store.get_voucher_by_order_id(order_id)
-    if not existing_voucher:
-        voucher = VoucherSnapshot.from_order(paid_order)
-        validate_order_voucher_match(paid_order, voucher)
-        store.save_voucher(voucher, paid_order.customer_phone, order_id)
-        logger.info(f"VOUCHER ISSUED: {voucher.code} for order {order_id} via DOKU Checkout")
+    # 4. Atomic Transition to PAID & Authoritative Fulfillment
+    from app.services.voucher_fulfillment import VoucherFulfillmentService
+    fulfiller = VoucherFulfillmentService(settings=settings, store=store)
+    voucher, fulfill_meta = fulfiller.fulfill_order(order)
 
     return {
         "status": "SUCCESS",
@@ -196,7 +237,7 @@ def process_snap_va_notification(
     trx_id = data.get("trxId") or data.get("orderId") or ""
     paid_amount_data = data.get("paidAmount", {})
     amount_str = paid_amount_data.get("value", "0.00") if isinstance(paid_amount_data, dict) else str(paid_amount_data)
-    amount_paid = int(float(amount_str))
+    currency_str = paid_amount_data.get("currency", "IDR") if isinstance(paid_amount_data, dict) else "IDR"
     flag_status = data.get("paymentFlagStatus", "00")
 
     order_id = extract_order_id_from_invoice(trx_id)
@@ -204,7 +245,10 @@ def process_snap_va_notification(
         va_no = data.get("virtualAccountNo", "")
         if va_no:
             with store._get_connection() as conn:
-                row = conn.execute("SELECT * FROM customer_orders WHERE va_number = ?", (va_no,)).fetchone()
+                row = conn.execute(
+                    "SELECT * FROM customer_orders WHERE va_number = ? ORDER BY created_at DESC LIMIT 1",
+                    (va_no,),
+                ).fetchone()
                 if row:
                     order = store._row_to_order(row)
                     order_id = order.order_id
@@ -231,6 +275,10 @@ def process_snap_va_notification(
         logger.info(f"Idempotent: Order {order_id} already PAID via SNAP VA.")
         return snap_success_response
 
+    if order.order_status in _TERMINAL_NON_PAYABLE_STATES or order.payment_status == PaymentStatus.EXPIRED:
+        logger.warning(f"Rejected SNAP VA callback for terminal order {order_id} ({order.order_status.value})")
+        raise HTTPException(409, f"Order {order_id} is in terminal state {order.order_status.value}")
+
     if flag_status not in ("00", "SUCCESS"):
         logger.warning(f"SNAP VA paymentFlagStatus '{flag_status}' is not successful for order {order_id}")
         return {
@@ -238,25 +286,25 @@ def process_snap_va_notification(
             "responseMessage": f"Payment flag status {flag_status} not successful",
         }
 
+    if currency_str and str(currency_str).strip().upper() != "IDR":
+        mismatch_order = order.with_status(OrderStatus.FULFILLMENT_MISMATCH, PaymentStatus.FAILED)
+        store.save_order(mismatch_order)
+        raise HTTPException(409, "Payment currency mismatch")
+
     # Exact nominal IDR matching
-    if amount_paid != order.price_idr:
+    parsed_amount = _parse_exact_idr_amount(amount_str)
+    if parsed_amount is None or parsed_amount != Decimal(order.price_idr):
         logger.critical(
             f"SECURITY ALERT: SNAP VA Amount mismatch for order {order_id}! "
-            f"Expected Rp{order.price_idr}, received Rp{amount_paid}"
+            f"Expected Rp{order.price_idr}, received {amount_str}"
         )
         mismatch_order = order.with_status(OrderStatus.FULFILLMENT_MISMATCH, PaymentStatus.FAILED)
         store.save_order(mismatch_order)
         raise HTTPException(409, "Payment amount mismatch")
 
-    paid_order = order.with_status(OrderStatus.FULFILLED, PaymentStatus.PAID)
-    store.save_order(paid_order)
-
-    existing_voucher = store.get_voucher_by_order_id(order_id)
-    if not existing_voucher:
-        voucher = VoucherSnapshot.from_order(paid_order)
-        validate_order_voucher_match(paid_order, voucher)
-        store.save_voucher(voucher, paid_order.customer_phone, order_id)
-        logger.info(f"VOUCHER ISSUED: {voucher.code} for order {order_id} via SNAP VA")
+    from app.services.voucher_fulfillment import VoucherFulfillmentService
+    fulfiller = VoucherFulfillmentService(settings=settings, store=store)
+    voucher, fulfill_meta = fulfiller.fulfill_order(order)
 
     return snap_success_response
 
@@ -265,11 +313,19 @@ def process_snap_va_notification(
 # FASTAPI ASYNC ENDPOINTS
 # =============================================================================
 
+def _resolve_settings(request: Request, dep_settings: Settings = Depends(get_settings)) -> Settings:
+    if get_settings in request.app.dependency_overrides:
+        return dep_settings
+    return getattr(request.app.state, "settings", None) or dep_settings
+
+
 @router.post("/api/v1/payments/doku/notify")
 @router.post("/checkout/notifications")
+@router.post("/doku/webhook")
+@router.post("/doku/notify")
 async def handle_checkout_notification(
     request: Request,
-    settings: Settings = Depends(get_settings),
+    settings: Settings = Depends(_resolve_settings),
     store: CustomerDataStore = Depends(get_customer_store),
 ):
     """Processes verified DOKU Checkout / QRIS payment notification."""
@@ -287,7 +343,7 @@ async def handle_checkout_notification(
 @router.post("/doku/va/notifications")
 async def handle_snap_va_notification(
     request: Request,
-    settings: Settings = Depends(get_settings),
+    settings: Settings = Depends(_resolve_settings),
     store: CustomerDataStore = Depends(get_customer_store),
 ):
     """Processes Bank Indonesia SNAP Virtual Account payment notification."""

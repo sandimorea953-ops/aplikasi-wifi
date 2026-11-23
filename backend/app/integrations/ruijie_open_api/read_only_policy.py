@@ -3,7 +3,7 @@ from dataclasses import dataclass,field
 from datetime import datetime,timezone
 from urllib.parse import urlsplit
 import re
-from .client import RuijieApiError,RuijieLiveDisabled
+from .client import RuijieApiError, RuijieLiveDisabled, resolve_oauth_bootstrap_token
 
 HOST='cloud-as.ruijienetworks.com'
 AUTH_PATH='/service/api/oauth20/client/access_token'
@@ -41,9 +41,18 @@ def require_authorization(config,authorization,now=None):
     if not config.ruijie_open_api_approval_reference or authorization.reference!=config.ruijie_open_api_approval_reference:raise RuijieLiveDisabled()
     if not authorization.tenant_semantics_confirmed or not authorization.allow_token_acquisition:raise RuijieLiveDisabled()
     if authorization.host!=HOST or authorization.network_id!=8141116 or config.ruijie_open_api_group_id!=authorization.network_id:raise RuijieApiError('SCOPE_NOT_APPROVED')
-    if not config.ruijie_open_api_expected_tenant_id or authorization.tenant_id!=config.ruijie_open_api_expected_tenant_id:raise RuijieApiError('TENANT_NOT_APPROVED')
+    if authorization.tenant_id == 'DISCOVERY':
+        discovery_allowed = frozenset({'tenant_identity', 'network_identity'})
+        if not authorization.operations <= discovery_allowed:
+            raise RuijieApiError('DISCOVERY_LIMITED_TO_IDENTITY')
+    else:
+        if not config.ruijie_open_api_expected_tenant_id or authorization.tenant_id!=config.ruijie_open_api_expected_tenant_id:
+            raise RuijieApiError('TENANT_NOT_APPROVED')
     # Check configuration presence only after the explicit authorization gate.
-    if not all((config.ruijie_open_api_app_id,config.ruijie_open_api_secret,config.ruijie_open_api_bootstrap_marker)):raise RuijieApiError('INCOMPLETE_CONFIGURATION')
+    app_id_ok = bool(config.ruijie_open_api_app_id and config.ruijie_open_api_app_id.get_secret_value().strip())
+    secret_ok = bool(config.ruijie_open_api_secret and config.ruijie_open_api_secret.get_secret_value().strip())
+    if not (app_id_ok and secret_ok):
+        raise RuijieApiError('INCOMPLETE_CONFIGURATION')
 
 
 def operation_for(request,network_id=8141116,authentication=False):

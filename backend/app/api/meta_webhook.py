@@ -85,9 +85,19 @@ def _audit_log(
         pass
 
 
-def get_or_create_router(recipient_e164: str, max_outbound: int = 60) -> CustomerSessionRouter:
+def get_or_create_router(
+    recipient_e164: str,
+    max_outbound: int = 60,
+    settings: Settings | None = None,
+) -> CustomerSessionRouter:
     if recipient_e164 not in _active_sessions:
-        _active_sessions[recipient_e164] = CustomerSessionRouter(recipient=recipient_e164, max_outbound=max_outbound)
+        _active_sessions[recipient_e164] = CustomerSessionRouter(
+            recipient=recipient_e164,
+            max_outbound=max_outbound,
+            settings=settings,
+        )
+    elif settings is not None:
+        _active_sessions[recipient_e164].settings = settings
     return _active_sessions[recipient_e164]
 
 
@@ -235,7 +245,7 @@ def process_meta_webhook(
             "kind": msg.kind,
         }, corr_id=corr_id)
 
-        session_router = get_or_create_router(msg.sender_e164)
+        session_router = get_or_create_router(msg.sender_e164, settings=settings)
 
         raw_text = msg.text or ""
         selected_id = msg.selected_id or ""
@@ -244,6 +254,7 @@ def process_meta_webhook(
             text=raw_text,
             selected_id=selected_id,
         )
+        interactive_payload = session_router.get_current_interactive()
 
         _audit_log("FSM_ROUTE", "FSM_ROUTER_RESULT", {
             "wamid_hash": wamid_hash,
@@ -283,13 +294,57 @@ def process_meta_webhook(
                 max_pilot_outbound = 1000
 
             try:
-                outbound_wamid = adapter.send_text(msg.sender_e164, reply_text)
+                outbound_wamid = None
+                dispatched_kind = "text"
+                if getattr(settings, "meta_interactive_enabled", False) and isinstance(interactive_payload, dict):
+                    try:
+                        kind = interactive_payload.get("type")
+                        body_txt = (interactive_payload.get("body") or {}).get("text") or reply_text
+                        footer_txt = (interactive_payload.get("footer") or {}).get("text")
+                        action = interactive_payload.get("action") or {}
+                        if kind == "list":
+                            sections = action.get("sections") or []
+                            rows = sections[0].get("rows", []) if sections else []
+                            header_txt = (interactive_payload.get("header") or {}).get("text") or "BiConnect"
+                            btn_txt = action.get("button") or "Pilih Menu"
+                            outbound_wamid = adapter.send_interactive_list(
+                                msg.sender_e164,
+                                body=body_txt,
+                                rows=rows,
+                                button_text=btn_txt,
+                                header=header_txt,
+                                footer=footer_txt,
+                            )
+                            dispatched_kind = "interactive_list"
+                        elif kind == "button":
+                            btns = [
+                                (b["reply"]["id"], b["reply"]["title"])
+                                for b in (action.get("buttons") or [])
+                                if isinstance(b, dict) and isinstance(b.get("reply"), dict)
+                            ]
+                            if btns:
+                                outbound_wamid = adapter.send_interactive_buttons(
+                                    msg.sender_e164,
+                                    body=body_txt,
+                                    buttons=btns,
+                                    footer=footer_txt,
+                                )
+                                dispatched_kind = "interactive_button"
+                    except Exception as interactive_exc:
+                        logger.warning(f"Meta native interactive dispatch failed, falling back to text: {interactive_exc}")
+                        outbound_wamid = None
+
+                if outbound_wamid is None:
+                    outbound_wamid = adapter.send_text(msg.sender_e164, reply_text)
+                    dispatched_kind = "text_fallback" if getattr(settings, "meta_interactive_enabled", False) and interactive_payload else "text"
+
                 _total_outbound_sent += 1
                 responses_dispatched += 1
                 _audit_log("OUTBOUND_DISPATCH", "OUTBOUND_MESSAGE_SENT", {
                     "wamid_hash": wamid_hash,
                     "outbound_wamid_hash": _hash_wamid(outbound_wamid),
                     "recipient": _mask_phone(msg.sender_e164),
+                    "dispatched_kind": dispatched_kind,
                     "budget_used": f"{_total_outbound_sent}/{max_pilot_outbound}",
                 }, corr_id=corr_id, error_code=200)
             except Exception as exc:
@@ -326,7 +381,19 @@ async def meta_webhook_events(
 ):
     """Meta Webhook POST endpoint for inbound messages and delivery receipts."""
     corr_id = uuid.uuid4().hex[:8]
-    raw_body = await request.body()
+    body_buf = bytearray()
+    async for chunk in request.stream():
+        if len(body_buf) + len(chunk) > 65536:
+            _audit_log(
+                "INBOUND_INGEST",
+                "WEBHOOK_PAYLOAD_TOO_LARGE",
+                {"size": len(body_buf) + len(chunk)},
+                corr_id=corr_id,
+                error_code=413,
+            )
+            raise HTTPException(status_code=413, detail="Payload exceeds 64KB limit")
+        body_buf.extend(chunk)
+    raw_body = bytes(body_buf)
     transport = getattr(request.app.state, "whatsapp_transport", None)
     result = process_meta_webhook(
         raw_body=raw_body,

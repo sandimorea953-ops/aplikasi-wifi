@@ -1,14 +1,18 @@
-"""DOKU Checkout and QRIS Non-SNAP Payment Adapter.
+"""DOKU Checkout Non-SNAP Payment Adapter.
 
 Supports:
-- Hosted Checkout & Direct QRIS simulation
+- Hosted Checkout & Direct QRIS
 - Minimum amount: Rp1 (fully supports 2GB package @ Rp6.000)
 - Canonical HMAC-SHA256 signature verification
+- Real HTTP invocation to DOKU Checkout API (/checkout/v1/payment)
+- Idempotent payment URL caching and strict non-fabrication guarantee
 """
 from datetime import datetime, timezone
 import json
 import logging
 import uuid
+import httpx
+from pydantic import SecretStr
 
 from app.domain.order_snapshot import OrderSnapshot, PaymentStatus
 from app.integrations.doku.base import BasePaymentAdapter, PaymentMethod, PaymentResult, PaymentStatusResult
@@ -24,30 +28,188 @@ logger = logging.getLogger("biconnect.doku.checkout_adapter")
 
 class CheckoutPaymentAdapter(BasePaymentAdapter):
     method = PaymentMethod.QRIS
-    name = "QRIS (DOKU Checkout)"
+    name = "DOKU Checkout"
     min_amount = 1
 
     def __init__(self, settings):
         self.settings = settings
 
     def is_enabled(self) -> bool:
-        # Enabled by default in Sandbox mode for BiConnect
-        return bool(self.settings.doku_mode == "sandbox")
+        return bool(
+            getattr(self.settings, "doku_checkout_enabled", True)
+            and (
+                self.settings.doku_mode == "sandbox"
+                or getattr(self.settings, "doku_production_enabled", False)
+            )
+        )
 
-    def create_payment(self, order: OrderSnapshot, customer_phone: str) -> PaymentResult:
+    def create_payment(
+        self,
+        order: OrderSnapshot,
+        customer_phone: str,
+        override_notification_url: str | None = None,
+    ) -> PaymentResult:
         cfg = self.settings
         invoice = f"INV-{order.order_id}"
         req_id = f"REQ-{uuid.uuid4().hex[:12]}"
         now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-        # Build sandbox simulation checkout URL
-        payment_url = f"{SANDBOX_URL}/checkout/v1/payment/simulate?invoice={invoice}&amount={order.price_idr}"
+        if not self.is_enabled():
+            return PaymentResult(
+                success=False,
+                payment_method=PaymentMethod.QRIS,
+                order_id=order.order_id,
+                payment_reference=invoice,
+                amount_idr=order.price_idr,
+                error_message="DOKU Checkout dinonaktifkan oleh konfigurasi.",
+            )
+
+        # 1. Idempotency: If this order already has an official payment_url, reuse it!
+        existing_url = getattr(order, "payment_url", None)
+        if existing_url and isinstance(existing_url, str) and existing_url.startswith("https://"):
+            logger.info(f"Reusing existing DOKU checkout URL for {order.order_id}: {existing_url}")
+            return PaymentResult(
+                success=True,
+                payment_method=PaymentMethod.QRIS,
+                order_id=order.order_id,
+                payment_reference=getattr(order, "payment_reference", None) or invoice,
+                amount_idr=order.price_idr,
+                payment_url=existing_url,
+                expired_at_iso=getattr(order, "payment_expired_at", None),
+                instructions=[
+                    "Buka tautan DOKU Checkout untuk menyelesaikan pembayaran.",
+                    f"Nominal pembayaran: Rp{order.price_idr:,}".replace(",", "."),
+                    "Setelah membayar, tekan 'Cek Status Bayar' untuk menerima voucher.",
+                ],
+                raw_response={"idempotent_reused": True, "invoice": invoice},
+            )
+
+        # 2. Check credentials
+        client_id = cfg.doku_checkout_client_id.get_secret_value() if cfg.doku_checkout_client_id else ""
+        secret = cfg.doku_checkout_secret_key.get_secret_value() if cfg.doku_checkout_secret_key else ""
+        if not client_id or not secret:
+            logger.error(f"DOKU Checkout credentials missing for order {order.order_id}")
+            return PaymentResult(
+                success=False,
+                payment_method=PaymentMethod.QRIS,
+                order_id=order.order_id,
+                payment_reference=invoice,
+                amount_idr=order.price_idr,
+                error_message="Kredensial DOKU Checkout belum dikonfigurasi",
+            )
+
+        is_prod_doku = (
+            getattr(cfg, "environment", "development").lower() == "production"
+            and bool(getattr(cfg, "doku_production_enabled", False))
+        )
+        base_url = (
+            getattr(cfg, "doku_production_base_url", "https://api.doku.com")
+            if is_prod_doku
+            else getattr(cfg, "doku_sandbox_base_url", SANDBOX_URL)
+        )
+        target_path = PAYMENT_PATH
+
+        body_dict = {
+            "order": {
+                "amount": order.price_idr,
+                "invoice_number": invoice,
+            },
+            "payment": {
+                "payment_due_date": 60,
+            },
+        }
+
+        notif_url = override_notification_url or (
+            cfg.doku_notification_url.get_secret_value()
+            if hasattr(cfg.doku_notification_url, "get_secret_value")
+            else cfg.doku_notification_url
+        )
+        if notif_url:
+            body_dict["additional_info"] = {
+                "override_notification_url": notif_url
+            }
+
+        body_bytes = json.dumps(body_dict, separators=(",", ":")).encode("utf-8")
+        sec_obj = SecretStr(secret)
+        signature = checkout_signature(
+            client_id=client_id,
+            request_id=req_id,
+            timestamp=now_iso,
+            request_target=target_path,
+            body=body_bytes,
+            secret=sec_obj,
+        )
+
+        headers = {
+            "Content-Type": "application/json",
+            "Client-Id": client_id,
+            "Request-Id": req_id,
+            "Request-Timestamp": now_iso,
+            "Signature": signature,
+        }
+
+        url = f"{base_url}{target_path}"
+        logger.info(f"Calling DOKU Checkout API: POST {url} for {invoice} (Rp{order.price_idr})")
+
+        try:
+            with httpx.Client(timeout=10.0) as client:
+                resp = client.post(url, headers=headers, content=body_bytes)
+                if resp.status_code != 200:
+                    logger.warning(f"DOKU Checkout HTTP {resp.status_code} for {invoice}: {resp.text[:300]}")
+                    return PaymentResult(
+                        success=False,
+                        payment_method=PaymentMethod.QRIS,
+                        order_id=order.order_id,
+                        payment_reference=invoice,
+                        amount_idr=order.price_idr,
+                        error_message=f"DOKU HTTP {resp.status_code}",
+                        raw_response={"status_code": resp.status_code, "text": resp.text[:300]},
+                    )
+                resp_data = resp.json()
+        except httpx.TimeoutException:
+            logger.warning(f"DOKU Checkout API timeout for {invoice}")
+            return PaymentResult(
+                success=False,
+                payment_method=PaymentMethod.QRIS,
+                order_id=order.order_id,
+                payment_reference=invoice,
+                amount_idr=order.price_idr,
+                error_message="Koneksi ke DOKU timeout",
+            )
+        except Exception as exc:
+            logger.warning(f"DOKU Checkout API request error for {invoice}: {exc}")
+            return PaymentResult(
+                success=False,
+                payment_method=PaymentMethod.QRIS,
+                order_id=order.order_id,
+                payment_reference=invoice,
+                amount_idr=order.price_idr,
+                error_message=str(exc),
+            )
+
+        # 3. Parse response contract
+        payment_info = resp_data.get("response", {}).get("payment", {})
+        payment_url = payment_info.get("url")
+        expired_datetime = payment_info.get("expired_datetime")
+
+        # 4. Strict check: Never fabricate URL if DOKU did not return valid HTTPS URL
+        if not payment_url or not isinstance(payment_url, str) or not payment_url.startswith("https://"):
+            logger.error(f"DOKU response missing valid payment.url for {invoice}: {resp_data}")
+            return PaymentResult(
+                success=False,
+                payment_method=PaymentMethod.QRIS,
+                order_id=order.order_id,
+                payment_reference=invoice,
+                amount_idr=order.price_idr,
+                error_message="DOKU response tidak mengandung payment.url resmi",
+                raw_response=resp_data,
+            )
 
         instructions = [
-            "Pindai kode QRIS menggunakan aplikasi e-wallet (GoPay, OVO, Dana, LinkAja, ShopeePay) atau Mobile Banking.",
-            "Pastikan nama merchant tertera: *BiConnect Hotspot*.",
-            f"Nominal pembayaran harus tepat: *Rp{order.price_idr:,}*.".replace(",", "."),
-            "Setelah pembayaran berhasil, voucher akan otomatis diterbitkan ke WhatsApp Anda.",
+            "Buka tautan pembayaran resmi DOKU Checkout.",
+            "Pilih metode pembayaran (QRIS, VA Bank, atau E-Wallet).",
+            f"Nominal pembayaran: Rp{order.price_idr:,}".replace(",", "."),
+            "Setelah membayar, tekan 'Cek Status Bayar' di WhatsApp untuk menerima voucher.",
         ]
 
         return PaymentResult(
@@ -57,13 +219,9 @@ class CheckoutPaymentAdapter(BasePaymentAdapter):
             payment_reference=invoice,
             amount_idr=order.price_idr,
             payment_url=payment_url,
+            expired_at_iso=expired_datetime,
             instructions=instructions,
-            raw_response={
-                "invoice": invoice,
-                "request_id": req_id,
-                "timestamp": now_iso,
-                "mode": "SANDBOX",
-            },
+            raw_response=resp_data,
         )
 
     def check_status(self, order: OrderSnapshot, payment_reference: str) -> PaymentStatusResult:

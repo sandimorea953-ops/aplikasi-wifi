@@ -1,7 +1,15 @@
 """Unit and Functional Tests for Dynamic Payment Method Selection and Routing."""
 from pathlib import Path
+import sys
 import unittest
+from unittest import mock
+import httpx
 
+BACKEND = Path(__file__).resolve().parents[1]
+if str(BACKEND) not in sys.path:
+    sys.path.insert(0, str(BACKEND))
+
+from app.core.config import get_settings
 from app.domain.customer_store import CustomerDataStore
 from app.domain.order_snapshot import OrderStatus, PaymentStatus, VoucherSnapshot
 from app.domain.packages import get_package_by_code
@@ -16,10 +24,34 @@ class PaymentMethodSelectionTests(unittest.TestCase):
 
     def setUp(self):
         self.phone = "6281234567890"
+        self.settings = get_settings().model_copy(update={"doku_bri_va_enabled": True, "doku_bjb_va_enabled": True})
+        self.mock_post = mock.patch("httpx.Client.post")
+        self.mock_get = mock.patch("httpx.Client.get")
+        self.mock_post_fn = self.mock_post.start()
+        self.mock_get_fn = self.mock_get.start()
+        self.mock_post_fn.return_value = httpx.Response(
+            200,
+            json={"message": ["SUCCESS"], "response": {"payment": {"url": "https://staging.doku.com/checkout/mock-url-123"}}},
+            request=httpx.Request("POST", "https://api-sandbox.doku.com/checkout/v1/payment"),
+        )
+        self.mock_get_fn.return_value = httpx.Response(
+            200,
+            json={"transaction": {"status": "PENDING"}},
+            request=httpx.Request("GET", "https://api-sandbox.doku.com/orders/v1/status/INV-TEST"),
+        )
+
+    def tearDown(self):
+        self.mock_post.stop()
+        self.mock_get.stop()
 
     def test_2gb_package_below_10k_offers_only_qris_and_rejects_va(self):
         """2GB @ Rp6.000 is below the Rp10.000 VA minimum threshold."""
-        router = CustomerSessionRouter(recipient=self.phone, store=self.store, allow_simulated_payment=False)
+        router = CustomerSessionRouter(
+            recipient=self.phone,
+            store=self.store,
+            allow_simulated_payment=False,
+            settings=self.settings,
+        )
 
         # Select 2GB package
         pkg_2gb = get_package_by_code("8JAM_2GB")
@@ -57,7 +89,12 @@ class PaymentMethodSelectionTests(unittest.TestCase):
 
     def test_12gb_package_eligible_for_all_methods_and_briva_flow(self):
         """12GB @ Rp22.000 is >= Rp10.000, so QRIS, BRI VA, and BJB VA are all available."""
-        router = CustomerSessionRouter(recipient=self.phone, store=self.store, allow_simulated_payment=False)
+        router = CustomerSessionRouter(
+            recipient=self.phone,
+            store=self.store,
+            allow_simulated_payment=False,
+            settings=self.settings,
+        )
 
         # Select 12GB package
         pkg_12gb = get_package_by_code("3HARI_12GB")

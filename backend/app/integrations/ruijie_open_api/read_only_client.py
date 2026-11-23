@@ -1,7 +1,7 @@
 """Read-only facade; legacy MockTransport client/creators are unchanged."""
 import httpx
 from pydantic import SecretStr
-from .client import RuijieApiError,RuijieTokenManager
+from .client import RuijieApiError, RuijieTokenManager, resolve_oauth_bootstrap_token
 from .http_transport import ReadOnlyHttpTransport,AuthenticationHttpTransport,SecretRedactor,RateBudget,scoped_live_budget
 from .read_only_policy import AUTH_PATH,HOST,require_authorization
 from .fixtures import DocumentationFixtureTransport
@@ -11,7 +11,7 @@ class RuijieReadOnlyHttpClient:
         if config.ruijie_open_api_transport_mode=='LIVE':require_authorization(config,authorization,utc_clock() if utc_clock else None)
         origin=config.ruijie_base_url or 'https://'+HOST
         if origin!='https://'+HOST:raise RuijieApiError('REGION_NOT_APPROVED')
-        self._origin=origin;self._config=config;self._last_success=False;self._scope_checked=False;self.tenant_id=None;self.network_id=None
+        self._origin=origin;self._config=config;self._authorization=authorization;self._last_success=False;self._scope_checked=False;self.tenant_id=None;self.network_id=None;self.account_info=None
         options={'wire':wire,'redactor':SecretRedactor()}
         if sleeper is not None:options['sleeper']=sleeper
         if utc_clock is not None:options['utc_clock']=utc_clock
@@ -22,9 +22,12 @@ class RuijieReadOnlyHttpClient:
         self.tokens=None
         # In MOCK, never reuse server credential values even if accidentally configured.
         if config.ruijie_open_api_transport_mode=='MOCK':
-            values=[SecretStr('fixture-only-app'),SecretStr('fixture-only-secret'),SecretStr('fixture-only-marker')]
-        else:values=[config.ruijie_open_api_app_id,config.ruijie_open_api_secret,config.ruijie_open_api_bootstrap_marker]
-        RuijieTokenManager(self,*values,ttl=config.ruijie_open_api_token_ttl_seconds)
+            marker = SecretStr('fixture-only-marker') if resolve_oauth_bootstrap_token(config.ruijie_open_api_bootstrap_marker, config.ruijie_open_api_approval_reference) is not None else None
+            values=[SecretStr('fixture-only-app'),SecretStr('fixture-only-secret'),marker]
+        else:
+            marker = resolve_oauth_bootstrap_token(config.ruijie_open_api_bootstrap_marker, config.ruijie_open_api_approval_reference)
+            values=[config.ruijie_open_api_app_id,config.ruijie_open_api_secret,marker]
+        RuijieTokenManager(self,*values,ttl=config.ruijie_open_api_token_ttl_seconds,approval_reference=config.ruijie_open_api_approval_reference)
     @property
     def source(self):return self.read_transport.source
     def close(self):self.read_transport.close();self.auth_transport.close()
@@ -33,24 +36,38 @@ class RuijieReadOnlyHttpClient:
         return self.auth_transport.send(httpx.Request('POST',self._origin+path,params=params,json=body))
     def _ensure_scope(self):
         if self._scope_checked:return
-        expected='fixture-tenant' if self._config.ruijie_open_api_transport_mode=='MOCK' else self._config.ruijie_open_api_expected_tenant_id
-        tenant=self.get('/service/api/org/account/info')
-        if str(tenant.get('defaultTenant',''))!=expected:raise RuijieApiError('TENANT_SCOPE_MISMATCH')
-        tree=self.get('/service/api/group/single/tree',{'depth':'BUILDING'})
+        is_mock = self._config.ruijie_open_api_transport_mode == 'MOCK'
+        is_discovery = self._authorization and getattr(self._authorization, 'tenant_id', None) == 'DISCOVERY'
+        expected = 'fixture-tenant' if is_mock else self._config.ruijie_open_api_expected_tenant_id
+        tenant = self.get('/service/api/org/account/info')
+        self.account_info = tenant
+        discovered_tenant = str(tenant.get('defaultTenant', ''))
+        if is_discovery:
+            self.tenant_id = discovered_tenant
+        else:
+            if not expected or discovered_tenant != expected:
+                raise RuijieApiError('TENANT_SCOPE_MISMATCH')
+            self.tenant_id = expected
+        tree = self.get('/service/api/group/single/tree', {'depth': 'BUILDING'})
         def flatten(groups):
-            if not isinstance(groups,list):raise RuijieApiError('INCOMPLETE_GROUPS')
+            if not isinstance(groups, list): raise RuijieApiError('INCOMPLETE_GROUPS')
             for g in groups:
-                if not isinstance(g,dict):raise RuijieApiError('INCOMPLETE_GROUPS')
+                if not isinstance(g, dict): raise RuijieApiError('INCOMPLETE_GROUPS')
                 yield g
-                yield from flatten(g.get('subGroups',[]))
-        groups=[g for g in flatten(tree.get('groups')) if g.get('groupId')==8141116]
-        if len(groups)!=1 or groups[0].get('name')!=self._config.ruijie_open_api_group_name or groups[0].get('timezone')!=self._config.ruijie_open_api_region:raise RuijieApiError('NETWORK_SCOPE_MISMATCH')
-        self.tenant_id=expected;self.network_id=8141116;self._scope_checked=True
+                yield from flatten(g.get('subGroups', []))
+        groups = [g for g in flatten(tree.get('groups')) if g.get('groupId') == 8141116]
+        if len(groups) != 1 or groups[0].get('name') != self._config.ruijie_open_api_group_name or groups[0].get('timezone') != self._config.ruijie_open_api_region:
+            raise RuijieApiError('NETWORK_SCOPE_MISMATCH')
+        self.network_id = 8141116
+        self._scope_checked = True
     def get(self,path,params=None):
         # Validate method/path/scope BEFORE token acquisition, so blocked operations cause zero calls.
         from .read_only_policy import operation_for
         operation=operation_for(httpx.Request('GET',self._origin+path,params=params),self._config.ruijie_open_api_group_id)
-        if operation not in ('tenant_identity','network_identity'):self._ensure_scope()
+        if operation not in ('tenant_identity','network_identity'):
+            if self._authorization and getattr(self._authorization, 'tenant_id', None) == 'DISCOVERY':
+                raise RuijieApiError('TENANT_APPROVAL_REQUIRED')
+            self._ensure_scope()
         token=self.tokens.get()
         def send(value):return self.read_transport.send(httpx.Request('GET',self._origin+path,params={**(params or {}),'access_token':value.get_secret_value()}))
         try:data=send(token)

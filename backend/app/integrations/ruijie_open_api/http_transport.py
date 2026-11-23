@@ -11,7 +11,7 @@ from email.utils import parsedate_to_datetime
 from urllib.parse import quote,quote_plus
 import httpx
 from app.domain.data_contracts import DataSource
-from .client import RuijieApiError, RuijieLiveDisabled
+from .client import RuijieApiError, RuijieLiveDisabled, resolve_oauth_bootstrap_token
 from .read_only_policy import require_authorization,operation_for
 
 class SecretRedactor(logging.Filter):
@@ -109,17 +109,34 @@ class ReadOnlyHttpTransport:
         if self.source==DataSource.RUIJIE_READ_ONLY or self.config.ruijie_open_api_transport_mode=='LIVE':require_authorization(self.config,self.authorization,self._utc_clock())
         operation=operation_for(request,self.config.ruijie_open_api_group_id,self.authentication)
         if self.config.ruijie_open_api_transport_mode=='LIVE' and not self.authentication and operation not in self.authorization.operations:raise RuijieApiError('OPERATION_NOT_AUTHORIZED')
-        credential_key='token' if self.authentication else 'access_token'
-        if not request.url.params.get(credential_key):raise RuijieApiError('AUTH_PARAMETER_MISSING')
+        if not self.authentication and not request.url.params.get('access_token'):
+            raise RuijieApiError('AUTH_PARAMETER_MISSING')
         if not self.authentication and request.content:raise RuijieApiError('GET_BODY_DENIED')
         if self.authentication:
             try:
                 body=json.loads(request.content)
                 if not isinstance(body,dict) or set(body)!={'appid','secret'} or not all(isinstance(v,str) and v for v in body.values()):raise ValueError()
+                req_token = request.url.params.get('token', '')
                 if self.config.ruijie_open_api_transport_mode=='LIVE':
-                    expected=(self.config.ruijie_open_api_app_id.get_secret_value(),self.config.ruijie_open_api_secret.get_secret_value(),self.config.ruijie_open_api_bootstrap_marker.get_secret_value())
-                    if not all(hmac.compare_digest(a,b) for a,b in zip((body['appid'],body['secret'],request.url.params.get('token','')),expected)):raise RuijieApiError('AUTH_PARAMETER_MISMATCH')
+                    expected_marker = resolve_oauth_bootstrap_token(
+                        self.config.ruijie_open_api_bootstrap_marker,
+                        self.config.ruijie_open_api_approval_reference,
+                    )
+                    if expected_marker is not None and not req_token:
+                        raise RuijieApiError('AUTH_PARAMETER_MISSING')
+                    if expected_marker is None and req_token:
+                        raise RuijieApiError('AUTH_PARAMETER_MISMATCH')
+                    expected_pairs = [
+                        (body['appid'], self.config.ruijie_open_api_app_id.get_secret_value()),
+                        (body['secret'], self.config.ruijie_open_api_secret.get_secret_value()),
+                    ]
+                    if expected_marker is not None:
+                        expected_pairs.append((req_token, expected_marker.get_secret_value()))
+                    if not all(hmac.compare_digest(a, b) for a, b in expected_pairs):
+                        raise RuijieApiError('AUTH_PARAMETER_MISMATCH')
                 self._redactor.register(*body.values())
+            except RuijieApiError:
+                raise
             except (ValueError,TypeError,UnicodeError):raise RuijieApiError('AUTH_SCHEMA_INVALID') from None
         self._redactor.register(*(v for k,v in request.url.params.multi_items() if k in ('token','access_token','appid','secret')))
         self._redactor.install();self._budget.check()
@@ -157,10 +174,19 @@ class ReadOnlyHttpTransport:
                     chunks.append(chunk)
                 data=json.loads(b''.join(chunks))
                 if not isinstance(data,dict) or type(data.get('code')) is not int:raise RuijieApiError('INCOMPLETE_RESPONSE')
-                if data['code']!=0:raise RuijieApiError('API_REJECTED')
+                if data['code']!=0:raise RuijieApiError('API_REJECTED', vendor_code=data['code'])
                 if self.authentication:
-                    if isinstance(data.get('accessToken'),str):self._redactor.register(data['accessToken'])
-                    return {'code':0,'accessToken':data.get('accessToken')}
+                    nested = data.get('data') if isinstance(data.get('data'), dict) else {}
+                    token_val = data.get('accessToken') or data.get('access_token') or nested.get('accessToken') or nested.get('access_token')
+                    if isinstance(token_val, str) and token_val:
+                        self._redactor.register(token_val)
+                    result = {'code': 0, 'accessToken': token_val}
+                    exp = data.get('expiresIn') if data.get('expiresIn') is not None else data.get('expires_in')
+                    if exp is None:
+                        exp = nested.get('expiresIn') if nested.get('expiresIn') is not None else nested.get('expires_in')
+                    if isinstance(exp, int) and not isinstance(exp, bool) and exp > 0:
+                        result['expiresIn'] = exp
+                    return result
                 return remove_secrets(data)
             except (httpx.TimeoutException,httpx.TransportError):
                 if self.authentication:raise RuijieApiError('TOKEN_OUTCOME_UNCERTAIN') from None

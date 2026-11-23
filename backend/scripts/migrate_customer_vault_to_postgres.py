@@ -44,7 +44,8 @@ CREATE TABLE IF NOT EXISTS customer_orders (
     payment_method VARCHAR(32),
     va_number VARCHAR(64),
     payment_reference VARCHAR(128),
-    payment_expired_at VARCHAR(64)
+    payment_expired_at VARCHAR(64),
+    payment_url VARCHAR(512)
 );
 CREATE INDEX IF NOT EXISTS ix_orders_phone ON customer_orders (customer_phone, created_at DESC);
 
@@ -53,6 +54,7 @@ CREATE TABLE IF NOT EXISTS customer_vouchers (
     order_id VARCHAR(64) NOT NULL,
     customer_phone VARCHAR(32) NOT NULL,
     package_code VARCHAR(64) NOT NULL,
+    hotspot_password VARCHAR(64),
     quota_mb INTEGER NOT NULL,
     quota_bytes BIGINT NOT NULL,
     duration_minutes INTEGER NOT NULL,
@@ -125,6 +127,101 @@ CREATE TABLE IF NOT EXISTS customer_sessions (
     created_at VARCHAR(64) NOT NULL,
     updated_at VARCHAR(64) NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS voucher_renewal_queue (
+    queue_id VARCHAR(64) PRIMARY KEY,
+    order_id VARCHAR(64) NOT NULL,
+    customer_phone VARCHAR(32) NOT NULL,
+    package_code VARCHAR(64) NOT NULL,
+    voucher_code VARCHAR(64) NOT NULL,
+    status VARCHAR(32) NOT NULL,
+    queued_at VARCHAR(64) NOT NULL,
+    activated_at VARCHAR(64)
+);
+
+CREATE TABLE IF NOT EXISTS real_voucher_inventory (
+    inventory_id VARCHAR(64) PRIMARY KEY,
+    package_code VARCHAR(64) NOT NULL,
+    voucher_code VARCHAR(64) NOT NULL UNIQUE,
+    hotspot_password VARCHAR(64),
+    code_ciphertext TEXT NOT NULL,
+    code_hash VARCHAR(64) NOT NULL UNIQUE,
+    quota_mb INTEGER NOT NULL,
+    duration_minutes INTEGER NOT NULL,
+    max_devices INTEGER NOT NULL,
+    user_group_id INTEGER,
+    profile_id VARCHAR(128),
+    status VARCHAR(32) NOT NULL,
+    assigned_order_id VARCHAR(64),
+    assigned_phone VARCHAR(32),
+    reserved_at VARCHAR(64),
+    assigned_at VARCHAR(64),
+    source_batch_id VARCHAR(64),
+    created_at VARCHAR(64) NOT NULL,
+    notes TEXT
+);
+
+CREATE TABLE IF NOT EXISTS inventory_audit_ledger (
+    ledger_id VARCHAR(64) PRIMARY KEY,
+    inventory_id VARCHAR(64) NOT NULL,
+    package_code VARCHAR(64) NOT NULL,
+    action VARCHAR(32) NOT NULL,
+    before_status VARCHAR(32),
+    after_status VARCHAR(32),
+    order_id VARCHAR(64),
+    operator_id VARCHAR(64) NOT NULL,
+    reason TEXT,
+    created_at VARCHAR(64) NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS notification_outbox (
+    outbox_id VARCHAR(64) PRIMARY KEY,
+    customer_phone VARCHAR(32) NOT NULL,
+    notification_type VARCHAR(64) NOT NULL,
+    payload_json TEXT NOT NULL,
+    status VARCHAR(32) NOT NULL,
+    retry_count INTEGER NOT NULL DEFAULT 0,
+    created_at VARCHAR(64) NOT NULL,
+    sent_at VARCHAR(64),
+    last_error TEXT,
+    next_attempt_at VARCHAR(64),
+    locked_at VARCHAR(64),
+    idempotent_key VARCHAR(128)
+);
+CREATE INDEX IF NOT EXISTS ix_outbox_idempotent ON notification_outbox (idempotent_key);
+
+CREATE TABLE IF NOT EXISTS refund_audit_ledger (
+    refund_id VARCHAR(64) PRIMARY KEY,
+    order_id VARCHAR(64) NOT NULL,
+    customer_phone VARCHAR(32) NOT NULL,
+    amount_idr INTEGER NOT NULL,
+    action VARCHAR(64) NOT NULL,
+    before_status VARCHAR(32) NOT NULL,
+    after_status VARCHAR(32) NOT NULL,
+    operator_id VARCHAR(64) NOT NULL,
+    gateway_reference VARCHAR(128),
+    reason TEXT,
+    proof_data TEXT,
+    created_at VARCHAR(64) NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS inbound_wamid_dedup (
+    wamid VARCHAR(128) PRIMARY KEY,
+    customer_phone VARCHAR(32),
+    created_epoch DOUBLE PRECISION NOT NULL,
+    created_at VARCHAR(64) NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS worker_heartbeats (
+    worker_name VARCHAR(64) PRIMARY KEY,
+    status VARCHAR(32) NOT NULL,
+    last_tick_epoch DOUBLE PRECISION NOT NULL,
+    last_tick_at VARCHAR(64) NOT NULL,
+    last_stats_json TEXT,
+    wa_mode VARCHAR(32),
+    consecutive_errors INTEGER NOT NULL DEFAULT 0,
+    last_error TEXT
+);
 """
 
 
@@ -132,7 +229,7 @@ def verify_sqlite_source() -> dict:
     if not SQLITE_PATH.exists():
         return {"status": "EMPTY", "counts": {}}
 
-    conn = sqlite3.connect(SQLITE_PATH)
+    conn = sqlite3.connect(SQLITE_PATH.resolve().as_uri() + "?mode=ro", uri=True)
     conn.row_factory = sqlite3.Row
     cursor = conn.cursor()
     counts = {}
@@ -144,7 +241,9 @@ def verify_sqlite_source() -> dict:
         "voucher_concurrency_locks",
         "notification_preferences",
         "reminders_sent_ledger",
-        "customer_sessions",
+        "customer_sessions", "real_voucher_inventory", "inventory_audit_ledger",
+        "notification_outbox", "voucher_renewal_queue", "refund_audit_ledger",
+        "inbound_wamid_dedup", "worker_heartbeats",
     ]
     for table in tables:
         try:
@@ -159,6 +258,16 @@ def verify_sqlite_source() -> dict:
 def run_migration(pg_url: str | None = None, dry_run: bool = False) -> dict:
     source = verify_sqlite_source()
     logger.info(f"Source SQLite counts: {source['counts']}")
+
+    # This legacy exporter only copies six tables. Never report SUCCESS while
+    # silently dropping M15.1/outbox/inventory data during an optional PG cutover.
+    copied = {"customer_orders", "customer_vouchers", "device_unbind_requests",
+              "notification_preferences", "reminders_sent_ledger", "customer_sessions"}
+    unsupported = {table: count for table, count in source["counts"].items()
+                   if count and table not in copied}
+    if unsupported:
+        return {"status": "BLOCKED_UNSUPPORTED_TABLES", "unmigrated_counts": unsupported,
+                "guidance": "Keep SQLite active; a separately verified complete PostgreSQL migration is required."}
 
     settings = get_settings()
     url_str = pg_url or (settings.database_url.get_secret_value() if settings.database_url else None)

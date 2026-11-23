@@ -30,6 +30,7 @@ import re
 import sys
 import time
 import unittest
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 BACKEND = ROOT / "backend"
@@ -45,9 +46,9 @@ from app.services.customer_router import CustomerSessionRouter
 class MasterE2EAcceptanceTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.test_db_path = ROOT / ".private" / "test_master_e2e_vault.sqlite"
-        if cls.test_db_path.exists():
-            cls.test_db_path.unlink()
+        cls.temp_dir = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.temp_dir.cleanup)
+        cls.test_db_path = Path(cls.temp_dir.name) / "test_master_e2e_vault.sqlite"
         cls.store = CustomerDataStore(db_path=cls.test_db_path)
         cls.tester_phone = "62895618314660"
 

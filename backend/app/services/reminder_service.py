@@ -248,7 +248,8 @@ class VoucherReminderManager:
                             try:
                                 outbound_sender(customer_phone, res["low_quota"]["payload"])
                             except Exception as e:
-                                logger.error(f"Failed to dispatch low quota reminder to {customer_phone}: {e}")
+                                masked_log_phone = f"{customer_phone[:3]}***{customer_phone[-4:]}" if len(customer_phone) >= 8 else "***"
+                                logger.error(f"Failed to dispatch low quota reminder to {masked_log_phone}: {e}")
                     elif res["low_quota"]["reason"] == "ALREADY_SENT_DEDUPLICATED":
                         summary["deduplicated_count"] += 1
 
@@ -260,14 +261,18 @@ class VoucherReminderManager:
                             try:
                                 outbound_sender(customer_phone, res["expiry_h1"]["payload"])
                             except Exception as e:
-                                logger.error(f"Failed to dispatch expiry reminder to {customer_phone}: {e}")
+                                masked_log_phone = f"{customer_phone[:3]}***{customer_phone[-4:]}" if len(customer_phone) >= 8 else "***"
+                                logger.error(f"Failed to dispatch expiry reminder to {masked_log_phone}: {e}")
                     elif res["expiry_h1"]["reason"] == "ALREADY_SENT_DEDUPLICATED":
                         summary["deduplicated_count"] += 1
 
+            from app.core.voucher_crypto import mask_voucher_code
+            masked_phone = f"{customer_phone[:3]}***{customer_phone[-4:]}" if len(customer_phone) >= 8 else "***"
             summary["details"].append({
-                "voucher_code": voucher.code,
-                "phone": customer_phone,
-                "results": res,
+                "voucher_code": mask_voucher_code(voucher.code),
+                "phone": masked_phone,
+                "low_quota_triggered": res["low_quota"]["triggered"],
+                "expiry_h1_triggered": res["expiry_h1"]["triggered"],
             })
 
         return summary
@@ -302,7 +307,9 @@ class ReminderSchedulerWorker:
                     summary = self.manager.poll_active_vouchers_and_remind()
                     self.total_cycles += 1
                     self.last_run_timestamp = datetime.now(timezone.utc).isoformat()
-                    self.last_cycle_summary = summary
+                    self.last_cycle_summary = {
+                        k: v for k, v in summary.items() if k != "details"
+                    }
                     logger.debug(f"ReminderScheduler cycle #{self.total_cycles}: scanned {summary['total_scanned']} vouchers")
                 except Exception as exc:
                     logger.error(f"Error in ReminderSchedulerWorker cycle: {exc}", exc_info=True)
@@ -336,7 +343,9 @@ class ReminderSchedulerWorker:
             "interval_seconds": self.interval_seconds,
             "total_cycles": self.total_cycles,
             "last_run_timestamp": self.last_run_timestamp,
-            "last_cycle_summary": self.last_cycle_summary,
+            "last_cycle_summary": {
+                k: v for k, v in self.last_cycle_summary.items() if k != "details"
+            } if isinstance(self.last_cycle_summary, dict) else None,
         }
 
 
