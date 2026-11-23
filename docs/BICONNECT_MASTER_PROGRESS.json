@@ -1,14 +1,14 @@
 {
   "project": "BiConnect",
   "master_directive": "AUTONOMOUS_FINAL_COMPLETION_MASTER_PROMPT_V3",
-  "current_status": "M20_2_STAGE_B_SINGLE_VOUCHER_CREATION_VERIFIED \u2014 COMMERCIAL_SALES_DISABLED",
+  "current_status": "M21_1_PRODUCTION_DEPLOYED_AND_VERIFIED \u2014 COMMERCIAL_SALES_DISABLED",
   "engineering_status": "All 10 BOT packages verified. Ruijie Open API integration verified with automated replenishment engine implemented. WhatsApp voucher-only customer flows verified with 15/15 tests. DOKU sandbox & refund semantics verified with 51/51 tests. Admin dashboard built and passing 36 unit tests. VPS access restored via ssh-agent; live smoke tests pass (public API 200 OK, backend active). All 244 automated test assertions passed (0 fail). Final engineering acceptance report authored.",
-  "updated_at": "2026-11-22T13:34:10.780472+00:00",
-  "active_production_release": "v2026.11.22-m17.1-20261122T020310Z-ac4feeb9ec",
+  "updated_at": "2026-11-23T04:15:00Z",
+  "active_production_release": "v2026.11.23-m21.1-20261123T033835Z-efa96e8f4f",
   "latest_built_release": "v2026.11.22-m17.1-20261122T020310Z-ac4feeb9ec",
-  "rollback_production_release": "v2026.11.21-m16.9-20261121T083859Z-99b86e0e48",
-  "active_release_sha256": "3f3b2a8aa35e952bcca90006c67758b2b9def25c023b7750536e9a9ab94231f8",
-  "active_release_file_count": 166,
+  "rollback_production_release": "v2026.11.22-m17.1-20261122T020310Z-ac4feeb9ec",
+  "active_release_sha256": "dafcb9c172725c15bfa6d470445df6f50c12ea8f2cf7cb9787571063434e4a6e",
+  "active_release_file_count": 169,
   "safety_boundaries": {
     "stop_sale_enabled": true,
     "api_co_id_mode": "MOCK",
@@ -1077,8 +1077,8 @@
       }
     },
     "WS35_M21_AUTOMATIC_REPLENISHMENT": {
-      "name": "BICONNECT M21 — Automatic Voucher Replenishment Engine & Production Integration",
-      "status": "M21_AUTOMATIC_REPLENISHMENT_ENGINEERING_VERIFIED — LIVE_WRITES_DISABLED",
+      "name": "BICONNECT M21 \u2014 Automatic Voucher Replenishment Engine & Production Integration",
+      "status": "M21_AUTOMATIC_REPLENISHMENT_ENGINEERING_VERIFIED \u2014 LIVE_WRITES_DISABLED",
       "tasks": {
         "WS35-T01": {
           "title": "Pilot Voucher Durability & Isolation Audit (M20.2 Stage B pilot voucher ba2ae3bc6feb45f8b17d3d0317201f4a verified in .private/staged_vouchers.json under STG-95B24E6B0714 with AES-256-GCM envelope, automated backup recovery, non-sellable, 0 prod mutations)",
@@ -1115,8 +1115,8 @@
       }
     },
     "WS36_M21_1_FINAL_PRODUCTION_ACCEPTANCE": {
-      "name": "BICONNECT M21.1 — Final Verification & Safe Production Acceptance",
-      "status": "M21_1_ENGINEERING_ACCEPTED — PRODUCTION_RELEASE_VERIFIED_OR_READY — LIVE_WRITES_DISABLED",
+      "name": "BICONNECT M21.1 \u2014 Final Verification & Safe Production Acceptance",
+      "status": "M21_1_ENGINEERING_ACCEPTED \u2014 PRODUCTION_RELEASE_VERIFIED_OR_READY \u2014 LIVE_WRITES_DISABLED",
       "tasks": {
         "WS36-T01": {
           "title": "Test Result Reconciliation (Authoritative breakdown: 1,204 tests executed, 981 passed, 223 skipped, 0 failed, 0 errors in 155.8s on commit 82b7a61; mathematical identity 981 + 223 = 1,204 verified)",
@@ -1144,6 +1144,48 @@
         },
         "WS36-T07": {
           "title": "Milestone Documentation (docs/M21_1_FINAL_PRODUCTION_ACCEPTANCE.md authored and docs/M21_AUTOMATIC_REPLENISHMENT_ACCEPTANCE.md updated)",
+          "status": "COMPLETE"
+        }
+      }
+    },
+    "WS37_M21_1_AUTHORIZED_PRODUCTION_DEPLOYMENT": {
+      "name": "BICONNECT M21.1 \u2014 Authorized Final Production Deployment",
+      "status": "M21_1_PRODUCTION_DEPLOYED_AND_VERIFIED \u2014 COMMERCIAL_SALES_DISABLED",
+      "tasks": {
+        "WS37-T01": {
+          "title": "Phase A Local Release Integrity: Verified commit 8b91e02, archive sha256 dafcb9c1... (169 files), complete backend import closure, and production-built admin dashboard dist",
+          "status": "COMPLETE"
+        },
+        "WS37-T02": {
+          "title": "Phase B Production Preflight: Authenticated SSH to biconnectadmin@139.190.99.196, verified Ubuntu 24.04, 55GB free disk, 3.2GB free RAM, active systemd and nginx services",
+          "status": "COMPLETE"
+        },
+        "WS37-T03": {
+          "title": "Phase C Production Inventory Baseline: Verified /var/lib/biconnect/customer_vault.sqlite strictly contains 40 vouchers (39 AVAILABLE, 1 QUARANTINED INV-388279CFE5E1, 0 customer orders/vouchers, 0 pilot voucher references, PRAGMA integrity_check ok)",
+          "status": "COMPLETE"
+        },
+        "WS37-T04": {
+          "title": "Phase D Commercial Safety Invariant Verification: Verified /etc/biconnect/biconnect.env has STOP_SALE=true, WhatsApp MOCK, Ruijie MOCK, DOKU sandbox, LIVE_WRITES_DISABLED=True",
+          "status": "COMPLETE"
+        },
+        "WS37-T05": {
+          "title": "Phase E Database Backup and Restore Drill: Generated consistent online SQLite backup customer_vault_backup_m21_1_20261123T035918Z.sqlite (233,472 bytes, SHA-256 d0573d85...), executed isolated restore drill, confirmed 39 AVAILABLE / 1 QUARANTINED, and cleaned up drill file",
+          "status": "COMPLETE"
+        },
+        "WS37-T06": {
+          "title": "Phase F Rollback Readiness: Confirmed historical release v2026.11.22-m17.1-20261122T020310Z-ac4feeb9ec intact, rollback.sh functional, zero non-backward-compatible database migrations",
+          "status": "COMPLETE"
+        },
+        "WS37-T07": {
+          "title": "Phase G Authorized Atomic Deployment: Transferred archive to VPS, verified remote checksum, extracted, verified release manifest (169 files), executed deploy_release.sh cutover, daemon-reload, restarted backend and worker services",
+          "status": "COMPLETE"
+        },
+        "WS37-T08": {
+          "title": "Phase H Post-Deployment Acceptance: Verified release identity (/opt/biconnect/current -> v2026.11.23-m21.1...), backend/worker/nginx active, healthcheck passed (/health 200, /ready 200, public api.biconnect.click/health 200, admin.biconnect.click 200), inventory invariant preserved (39 AVAILABLE, 1 QUARANTINED), replenishment engine operational with 10 package policies and 0 live writes, STOP_SALE 503 rejection verified, zero credential leaks",
+          "status": "COMPLETE"
+        },
+        "WS37-T09": {
+          "title": "Milestone Documentation: Authored docs/M21_1_PRODUCTION_DEPLOYMENT_REPORT.md, updated progress JSON and readiness matrix",
           "status": "COMPLETE"
         }
       }
