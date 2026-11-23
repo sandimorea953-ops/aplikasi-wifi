@@ -1075,6 +1075,44 @@
           "status": "COMPLETE"
         }
       }
+    },
+    "WS35_M21_AUTOMATIC_REPLENISHMENT": {
+      "name": "BICONNECT M21 — Automatic Voucher Replenishment Engine & Production Integration",
+      "status": "M21_AUTOMATIC_REPLENISHMENT_ENGINEERING_VERIFIED — LIVE_WRITES_DISABLED",
+      "tasks": {
+        "WS35-T01": {
+          "title": "Pilot Voucher Durability & Isolation Audit (M20.2 Stage B pilot voucher ba2ae3bc6feb45f8b17d3d0317201f4a verified in .private/staged_vouchers.json under STG-95B24E6B0714 with AES-256-GCM envelope, automated backup recovery, non-sellable, 0 prod mutations)",
+          "status": "COMPLETE"
+        },
+        "WS35-T02": {
+          "title": "Replenishment Engine Architecture (Implemented ruijie_replenishment.py supporting all 10 BOT packages with exact thresholds, batch sizes, inventory caps, headroom, daily cap tracker, concurrency lock, and circuit breaker)",
+          "status": "COMPLETE"
+        },
+        "WS35-T03": {
+          "title": "Voucher Lifecycle State Machine (Formalized ReplenishmentLifecycleState in voucher_lifecycle.py with 11 states: CREATED -> PROVIDER_VERIFIED -> ENCRYPTED_STAGED -> IMPORT_APPROVED -> AVAILABLE -> RESERVED -> ISSUED)",
+          "status": "COMPLETE"
+        },
+        "WS35-T04": {
+          "title": "Admin Dashboard & Telemetry Integration (Extended admin.py with replenishment overview, proposals, staged, jobs endpoints; updated RealInventory.tsx with KPI cards, proposal table, and staging actions; verified with contract tests rejecting secrets)",
+          "status": "COMPLETE"
+        },
+        "WS35-T05": {
+          "title": "Dedicated Replenishment Test Suite (18/18 tests passing in test_ruijie_replenishment.py in 2.037s)",
+          "status": "COMPLETE"
+        },
+        "WS35-T06": {
+          "title": "Full Backend Test Regression (All 1,204 tests passing across 44 test modules in 155s, 0 fail, 0 error, 223 skip)",
+          "status": "COMPLETE"
+        },
+        "WS35-T07": {
+          "title": "Frontend Regression & Build Verification (37/37 unit tests PASS in 161ms, tsc --noEmit 0 errors, Vite production build PASS in 2.53s)",
+          "status": "COMPLETE"
+        },
+        "WS35-T08": {
+          "title": "Production Invariants & Milestone Deliverable (Production SQLite preserved at 39 AVAILABLE, 1 QUARANTINED; public API health 200 OK; 0 live writes; docs/M21_AUTOMATIC_REPLENISHMENT_ACCEPTANCE.md authored)",
+          "status": "COMPLETE"
+        }
+      }
     }
   }
 }

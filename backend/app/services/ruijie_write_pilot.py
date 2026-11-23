@@ -460,61 +460,7 @@ def execute_exact_record_quarantine(
         return False, f"EXCEPTION_{type(exc).__name__}", {}
 
 
-class SecureVoucherStaging:
-    """Manages isolated, encrypted holding area for newly generated pilot vouchers."""
-
-    def __init__(self, staging_file: Path | None = None):
-        self.staging_file = staging_file or _STAGING_FILE
-        self.staging_file.parent.mkdir(parents=True, exist_ok=True)
-
-    def stage_pilot_voucher(
-        self,
-        operation_id: str,
-        package_code: str,
-        user_group_id: int,
-        profile_id: str,
-        provider_uuid: str,
-        plain_code: str,
-        remark: str = "M20_SINGLE_VOUCHER_PILOT",
-    ) -> dict[str, Any]:
-        """Encrypts voucher code with AES-256-GCM and records it in isolated holding area."""
-        masked = mask_voucher_code(plain_code)
-        code_hash = hashlib.sha256(plain_code.encode("utf-8")).hexdigest()
-        enc_ciphertext = encrypt_voucher_code(plain_code)
-
-        hmac_fp = hmac.new(b"biconnect-pilot-staging-fingerprint", plain_code.encode("utf-8"), hashlib.sha256).hexdigest()
-        staged_record = {
-            "staging_id": f"STG-{uuid.uuid4().hex[:12].upper()}",
-            "operation_id": operation_id,
-            "created_at": datetime.now(timezone.utc).isoformat(),
-            "package_code": package_code,
-            "user_group_id": user_group_id,
-            "profile_id": profile_id,
-            "provider_uuid": provider_uuid,
-            "masked_code": masked,
-            "code_hash": code_hash,
-            "hmac_fingerprint": hmac_fp,
-            "encrypted_code": enc_ciphertext,
-            "remark": remark,
-            "is_sellable": False,
-            "is_production_ready": False,
-            "customer_id": None,
-            "audit_status": "M20_PILOT_STAGED_ISOLATED",
-            "status": "STAGED_NOT_SELLABLE",
-        }
-
-        records = self.list_staged_vouchers()
-        records.append(staged_record)
-        self.staging_file.write_text(json.dumps(records, indent=2), encoding="utf-8")
-        return staged_record
-
-    def list_staged_vouchers(self) -> list[dict[str, Any]]:
-        if not self.staging_file.exists():
-            return []
-        try:
-            return json.loads(self.staging_file.read_text(encoding="utf-8"))
-        except Exception:
-            return []
+from app.services.voucher_staging import SecureVoucherStaging
 
 
 class RuijieSingleVoucherWritePilot:

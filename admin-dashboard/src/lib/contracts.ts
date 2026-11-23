@@ -104,9 +104,9 @@ export function validateAdminResponse(path: string, value: unknown): unknown {
     list(value).forEach(v=>{ const r=obj(v);str(r.code);['price_idr','quota_mb','duration_minutes','max_devices','speed_mbps'].forEach(k=>num(r[k]));nullable(r.user_group_id,num) });return value
   }
   const r=obj(value)
-  // Connector health has its own source vocabulary; it is not Ruijie/business telemetry.
-  if(route!=='/whatsapp-status') provenance(r)
-  const databaseRoute=['/overview','/orders','/payments','/vouchers','/inventory','/provisioning-jobs','/deliveries','/voucher-recovery'].includes(route) || /^\/orders\/[^/]+$/.test(route)
+  // Connector health, Network AI, and Real Inventory have their own provenance/vocabulary.
+  if(route!=='/whatsapp-status' && !route.startsWith('/network-ai') && route !== '/real-inventory') provenance(r)
+  const databaseRoute=['/overview','/orders','/payments','/vouchers','/inventory','/provisioning-jobs','/deliveries','/voucher-recovery','/real-inventory'].includes(route) || /^\/orders\/[^/]+$/.test(route)
   if (databaseRoute && r.source!==undefined && r.source!=='DATABASE') fail()
   if (route==='/ruijie-readiness' && r.source!==undefined && r.source!=='MOCK') fail()
   if (route==='/me') { choice(r.role,['administrator']);choice(r.read_only,[true]) }
@@ -150,6 +150,77 @@ export function validateAdminResponse(path: string, value: unknown): unknown {
     const entry=(value:unknown)=>{const i=obj(value);choice(i.mode,['MOCK']);choice(i.source,['DATABASE']);uuid(i.id);uuid(i.voucher_id);uuid(i.customer_id);date(i.created_at);choice(i.status,['REQUESTED','APPROVED','REJECTED','MOCK_COMPLETED','MANUAL_ACTION_REQUIRED']);choice(i.reason,['MAC_STILL_BOUND','CHANGE_DEVICE','DEVICE_HELP']);nullable(i.result,str);nullable(i.accounting_preserved,bool);for(const field of ['snapshot','current_snapshot']) nullable(i[field],v=>{const s=obj(v);bool(s.online);bool(s.mac_bound);choice(s.traffic_state,['ACTIVE','IDLE','UNKNOWN']);num(s.revision);num(s.quota_total_bytes);num(s.quota_used_bytes);date(s.activated_at);date(s.expires_at)});nullable(i.decision,v=>{const d=obj(v);choice(d.decision,['APPROVED','REJECTED']);str(d.actor);str(d.note);date(d.at)})}
     if(route==='/mac-requests/decision') entry(r)
     else {choice(r.mode,['MOCK']);choice(r.source,['DATABASE']);num(r.total);num(r.page);num(r.page_size);list(r.items).forEach(entry)}
+  }
+  else if (route === '/network-ai/capabilities') {
+    choice(r.mode, ['MOCK']); choice(r.source, ['DATABASE']); num(r.total); list(r.items)
+  }
+  else if (route === '/network-ai/telemetry') {
+    choice(r.mode, ['MOCK']); choice(r.source, ['DATABASE']); obj(r.snapshot)
+  }
+  else if (route === '/network-ai/state') {
+    choice(r.mode, ['MOCK']); choice(r.source, ['DATABASE'])
+    obj(r.controller_state); obj(r.telemetry_snapshot); obj(r.congestion_analysis); list(r.recommendations)
+  }
+  else if (route === '/network-ai/history') {
+    choice(r.mode, ['MOCK']); choice(r.source, ['DATABASE']); num(r.total_simulations); list(r.simulations); bool(r.rollback_available)
+  }
+  else if (route === '/network-ai/scenarios') {
+    choice(r.mode, ['MOCK']); choice(r.source, ['DATABASE']); list(r.items)
+  }
+  else if (route === '/ops-health-panel') {
+    date(r.generated_at); bool(r.read_only)
+    const doku = obj(r.doku_status); str(doku.mode); bool(doku.production_enabled); bool(doku.checkout_enabled)
+    obj(r.outbox_stats); num(r.awaiting_stock_count)
+    list(r.incident_alerts); list(r.refunds); list(r.audit_logs)
+  }
+  else if (route === '/real-inventory') {
+    date(r.generated_at); num(r.awaiting_stock_count)
+    const totals = obj(r.totals)
+    ;['total', 'available', 'reserved', 'assigned', 'issued', 'invalid', 'quarantined'].forEach(k => num(totals[k]))
+    list(r.packages).forEach(v => {
+      const p = obj(v)
+      str(p.package_code); str(p.display_name); bool(p.low_stock_warning)
+      ;['price_idr', 'quota_mb', 'duration_minutes', 'max_devices', 'speed_mbps', 'available', 'reserved', 'assigned', 'invalid', 'quarantined', 'total'].forEach(k => num(p[k]))
+    })
+    list(r.batch_history).forEach(v => {
+      const b = obj(v)
+      str(b.batch_id); num(b.total_count); date(b.imported_at)
+    })
+    list(r.recent_items).forEach(v => {
+      const it = obj(v)
+      str(it.inventory_id); str(it.package_code); str(it.masked_voucher_code); str(it.status); str(it.assigned_order_id); date(it.created_at)
+    })
+    list(r.audit_logs).forEach(v => {
+      const a = obj(v)
+      str(a.ledger_id); date(a.created_at); str(a.action); str(a.package_code); str(a.operator_id); str(a.reason)
+      nullable(a.before_status, str); nullable(a.after_status, str); str(a.order_id)
+    })
+    if (r.replenishment !== undefined) {
+      const rep = obj(r.replenishment)
+      str(rep.circuit_breaker_status); bool(rep.live_writes_disabled); bool(rep.auto_replenishment_enabled); bool(rep.stop_sale_enabled)
+      num(rep.daily_created_count); num(rep.daily_creation_limit); num(rep.pending_approvals_count); str(rep.reconciliation_status)
+      list(rep.proposals).forEach(v => {
+        const pr = obj(v)
+        str(pr.package_code); str(pr.display_name); str(pr.urgency); str(pr.notes)
+        ;['current_available_stock', 'staged_stock', 'low_stock_threshold', 'target_batch_size', 'max_inventory_cap', 'proposed_quantity', 'user_group_id'].forEach(k => num(pr[k]))
+        str(pr.auth_profile_id)
+      })
+      list(rep.staged_vouchers).forEach(v => {
+        const st = obj(v)
+        str(st.staging_id); str(st.operation_id); str(st.package_code); num(st.user_group_id); str(st.provider_uuid)
+        str(st.masked_code); str(st.code_hash); str(st.status); bool(st.is_sellable); date(st.created_at)
+        nullable(st.approved_by, str); nullable(st.approved_at, str)
+      })
+    }
+  }
+  else if (route === '/replenishment/proposals' || route === '/replenishment/overview') {
+    str(r.status); str(r.circuit_breaker); bool(r.auto_replenishment_enabled); bool(r.stop_sale_enabled); date(r.generated_at)
+    list(r.proposals).forEach(v => {
+      const pr = obj(v)
+      str(pr.package_code); str(pr.display_name); str(pr.urgency); str(pr.notes)
+      ;['current_available_stock', 'staged_stock', 'low_stock_threshold', 'target_batch_size', 'max_inventory_cap', 'proposed_quantity', 'user_group_id'].forEach(k => num(pr[k]))
+      str(pr.auth_profile_id)
+    })
   }
   else fail()
   return value

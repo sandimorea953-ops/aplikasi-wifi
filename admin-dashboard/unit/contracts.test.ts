@@ -132,3 +132,134 @@ test('fulfillment is optional for compatibility and strictly MOCK when present',
   assert.throws(()=>validateAdminResponse('/orders/'+row.id,{...row,fulfillment:{...fulfillment,mode:'PRODUCTION'}}),ContractError)
   assert.throws(()=>validateAdminResponse('/orders/'+row.id,{...row,fulfillment:{...fulfillment,requires_attention:'yes'}}),ContractError)
 })
+
+test('network AI contracts validate mock telemetry, capabilities, and fail closed', () => {
+  const caps = { mode: 'MOCK', source: 'DATABASE', total: 1, items: [{ component: 'RUIJIE_OPEN_API', capability: 'Device Inventory', status: 'VERIFIED_READ_ONLY', details: 'OK' }] }
+  assert.equal(validateAdminResponse('/network-ai/capabilities', caps), caps)
+  assert.throws(() => validateAdminResponse('/network-ai/capabilities', { ...caps, mode: 'LIVE' }), ContractError)
+
+  const state = {
+    mode: 'MOCK',
+    source: 'DATABASE',
+    controller_state: { mode: 'DRY_RUN', emergency_disabled: false, cooldown_remaining_seconds: 0, active_congestion_level: 'HEALTHY', active_policies: {}, last_adjustment_at: null, can_adjust: true, cannot_adjust_reason: null, rollback_available: false },
+    telemetry_snapshot: { observed_at: null, fetched_at: '2026-11-09T00:00:00Z', freshness: 'FRESH', current_metrics: { observed_at: '2026-11-09T00:00:00Z', source: 'MOCK', freshness: 'FRESH', active_clients: 10, download_mbps: 50, upload_mbps: 15, latency_ms: 40, packet_loss_pct: 0.1, wan_ip: null, dishy_connected: true, gateway_connected: true }, available_metrics: [], missing_metrics: [], telemetry_note: '' },
+    congestion_analysis: { analyzed_at: '2026-11-09T00:00:00Z', level: 'HEALTHY', sustained_samples: 3, trend: 'STABLE', primary_bottleneck: 'NONE', reasons: [], recommendations: [] },
+    recommendations: [],
+  }
+  assert.equal(validateAdminResponse('/network-ai/state', state), state)
+  assert.throws(() => validateAdminResponse('/network-ai/state', { ...state, mode: 'LIVE' }), ContractError)
+})
+
+test('ops health panel validates DOKU, refunds, alerts, and rejects secrets', () => {
+  const panel = {
+    generated_at: '2026-11-10T01:00:00Z',
+    read_only: true,
+    doku_status: { mode: 'sandbox', production_enabled: false, checkout_enabled: true, checkout_credentials_present: true, snap_enabled: false, snap_credentials_present: false },
+    outbox_stats: { PENDING: 1, SENT: 4 },
+    awaiting_stock_count: 0,
+    incident_alerts: [],
+    refunds: [],
+    audit_logs: [],
+  }
+  assert.equal(validateAdminResponse('/ops-health-panel', panel), panel)
+  assert.throws(() => validateAdminResponse('/ops-health-panel', { ...panel, secret: 'leak' }), ContractError)
+})
+
+test('real inventory validates totals, packages, batch history, and rejects secrets', () => {
+  const realInv = {
+    generated_at: '2026-11-21T19:54:12+00:00',
+    totals: {
+      total: 40,
+      available: 40,
+      reserved: 0,
+      assigned: 0,
+      issued: 0,
+      invalid: 0,
+      quarantined: 0,
+    },
+    awaiting_stock_count: 0,
+    packages: [
+      {
+        package_code: 'BOT_8JAM_2GB',
+        display_name: 'BOT 8 Jam 2 GB',
+        price_idr: 5000,
+        quota_mb: 2048,
+        duration_minutes: 480,
+        max_devices: 1,
+        speed_mbps: 5,
+        available: 4,
+        reserved: 0,
+        assigned: 0,
+        invalid: 0,
+        quarantined: 0,
+        total: 4,
+        low_stock_warning: true,
+      },
+    ],
+    batch_history: [
+      {
+        batch_id: 'BATCH-CB98E9AE',
+        total_count: 40,
+        imported_at: '2026-11-21T19:54:12+00:00',
+      },
+    ],
+    recent_items: [
+      {
+        inventory_id: '11111111-1111-4111-8111-111111111111',
+        package_code: 'BOT_8JAM_2GB',
+        masked_voucher_code: 'RJ-***-1234',
+        status: 'AVAILABLE',
+        assigned_order_id: '-',
+        created_at: '2026-11-21T19:54:12+00:00',
+      },
+    ],
+    audit_logs: [
+      {
+        ledger_id: '22222222-2222-4222-8222-222222222222',
+        package_code: 'BOT_8JAM_2GB',
+        action: 'IMPORT',
+        before_status: null,
+        after_status: 'AVAILABLE',
+        order_id: '-',
+        operator_id: 'OP-ADMIN-M17-AUTHORIZED',
+        reason: 'Authorized M17 inventory import',
+        created_at: '2026-11-21T19:54:12+00:00',
+      },
+    ],
+  }
+  assert.equal(validateAdminResponse('/real-inventory', realInv), realInv)
+  assert.throws(() => validateAdminResponse('/real-inventory', { ...realInv, password: 'leak' }), ContractError)
+  assert.throws(() => validateAdminResponse('/real-inventory', { ...realInv, voucherCode: 'secret' }), ContractError)
+  assert.throws(() => validateAdminResponse('/real-inventory', { ...realInv, totals: { ...realInv.totals, total: -1 } }), ContractError)
+})
+
+test('replenishment contracts validate proposals, staged holding, and reject secrets', () => {
+  const repl = {
+    status: 'SUCCESS',
+    circuit_breaker: 'CIRCUIT_CLOSED',
+    auto_replenishment_enabled: false,
+    stop_sale_enabled: true,
+    generated_at: '2026-11-22T14:00:00+00:00',
+    proposals: [
+      {
+        package_code: 'BOT_1HARI_5GB',
+        display_name: '5 GB · 24 Jam',
+        current_available_stock: 4,
+        staged_stock: 1,
+        low_stock_threshold: 3,
+        target_batch_size: 10,
+        max_inventory_cap: 50,
+        proposed_quantity: 0,
+        urgency: 'HEALTHY',
+        notes: 'Stock healthy',
+        user_group_id: 741675,
+        auth_profile_id: '96141211864576049075804115818652',
+      },
+    ],
+  }
+  assert.equal(validateAdminResponse('/replenishment/proposals', repl), repl)
+  assert.throws(() => validateAdminResponse('/replenishment/proposals', { ...repl, password: 'leak' }), ContractError)
+  assert.throws(() => validateAdminResponse('/replenishment/proposals', { ...repl, secret: 'leak' }), ContractError)
+})
+
+

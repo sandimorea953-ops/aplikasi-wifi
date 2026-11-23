@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 import os
 from typing import Literal
 import uuid
@@ -567,6 +568,59 @@ def real_inventory_summary(request: Request):
         except Exception:
             pass
 
+    # Replenishment & Staging Summary (M21)
+    replenishment_data = None
+    try:
+        from app.services.ruijie_replenishment import (
+            RuijieReplenishmentEngine,
+            LIVE_WRITES_DISABLED,
+        )
+        from app.services.voucher_staging import SecureVoucherStaging
+        from dataclasses import asdict
+
+        replenish_engine = RuijieReplenishmentEngine(store=store, settings=get_settings())
+        proposals = replenish_engine.generate_proposals()
+        can_execute, cb_status = replenish_engine.circuit_breaker.can_execute()
+        daily_data = replenish_engine.daily_tracker.load_data()
+
+        staged_engine = SecureVoucherStaging()
+        staged_list = staged_engine.list_staged_vouchers()
+
+        sanitized_staged = []
+        pending_approvals = 0
+        for sv in staged_list:
+            if sv.get("status") == "STAGED_NOT_SELLABLE":
+                pending_approvals += 1
+            sanitized_staged.append({
+                "staging_id": sv.get("staging_id"),
+                "operation_id": sv.get("operation_id"),
+                "package_code": sv.get("package_code"),
+                "user_group_id": sv.get("user_group_id"),
+                "provider_uuid": sv.get("provider_uuid"),
+                "masked_code": sv.get("masked_code"),
+                "code_hash": sv.get("code_hash"),
+                "status": sv.get("status"),
+                "is_sellable": sv.get("is_sellable", False),
+                "created_at": sv.get("created_at"),
+                "approved_by": sv.get("approved_by"),
+                "approved_at": sv.get("approved_at"),
+            })
+
+        replenishment_data = {
+            "circuit_breaker_status": cb_status,
+            "live_writes_disabled": LIVE_WRITES_DISABLED,
+            "auto_replenishment_enabled": getattr(get_settings(), "auto_replenishment_enabled", False),
+            "stop_sale_enabled": getattr(get_settings(), "stop_sale_enabled", True),
+            "daily_created_count": daily_data.get("global_count", 0),
+            "daily_creation_limit": replenish_engine.daily_tracker.global_daily_cap,
+            "proposals": [asdict(p) for p in proposals],
+            "staged_vouchers": sanitized_staged,
+            "pending_approvals_count": pending_approvals,
+            "reconciliation_status": "RECONCILED_ISOLATED",
+        }
+    except Exception as e:
+        pass
+
     return {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "totals": {
@@ -583,6 +637,7 @@ def real_inventory_summary(request: Request):
         "batch_history": batch_history,
         "recent_items": recent_items,
         "audit_logs": audit_logs,
+        "replenishment": replenishment_data,
     }
 
 
@@ -701,8 +756,10 @@ def ruijie_reconciliation_summary(request: Request):
 def replenishment_proposals(request: Request):
     """Returns automated replenishment proposals across all 10 BOT packages."""
     from app.services.ruijie_replenishment import RuijieReplenishmentEngine
+    from app.domain.customer_store import get_customer_store
+    from app.core.config import get_settings
     from dataclasses import asdict
-    store = CustomerDataStore()
+    store = get_customer_store()
     settings = get_settings()
     engine = RuijieReplenishmentEngine(store=store, settings=settings)
     proposals = engine.generate_proposals()
@@ -730,6 +787,173 @@ def get_emergency_stop_status(request: Request):
         "status": "STOPPED" if (settings.stop_sale_enabled or stop_file_active) else "OPERATIONAL",
         "checked_at": datetime.now(timezone.utc).isoformat(),
     }
+
+
+# =============================================================================
+# REPLENISHMENT & STAGING OPERATIONS (M21)
+# =============================================================================
+
+@router.get('/replenishment/overview')
+def replenishment_overview(request: Request):
+    """Returns comprehensive replenishment status, daily tracking, and staged holding store."""
+    from app.services.ruijie_replenishment import RuijieReplenishmentEngine, LIVE_WRITES_DISABLED
+    from app.services.voucher_staging import SecureVoucherStaging
+    from app.domain.customer_store import get_customer_store
+    from app.core.config import get_settings
+    from dataclasses import asdict
+
+    store = get_customer_store()
+    settings = get_settings()
+    engine = RuijieReplenishmentEngine(store=store, settings=settings)
+    proposals = engine.generate_proposals()
+    can_execute, cb_status = engine.circuit_breaker.can_execute()
+    daily_data = engine.daily_tracker.load_data()
+
+    staging = SecureVoucherStaging()
+    staged = staging.list_staged_vouchers()
+
+    sanitized_staged = []
+    for sv in staged:
+        sanitized_staged.append({
+            "staging_id": sv.get("staging_id"),
+            "operation_id": sv.get("operation_id"),
+            "package_code": sv.get("package_code"),
+            "user_group_id": sv.get("user_group_id"),
+            "provider_uuid": sv.get("provider_uuid"),
+            "masked_code": sv.get("masked_code"),
+            "code_hash": sv.get("code_hash"),
+            "status": sv.get("status"),
+            "is_sellable": sv.get("is_sellable", False),
+            "created_at": sv.get("created_at"),
+            "approved_by": sv.get("approved_by"),
+            "approved_at": sv.get("approved_at"),
+        })
+
+    return {
+        "status": "SUCCESS",
+        "circuit_breaker": cb_status,
+        "live_writes_disabled": LIVE_WRITES_DISABLED,
+        "auto_replenishment_enabled": getattr(settings, "auto_replenishment_enabled", False),
+        "stop_sale_enabled": getattr(settings, "stop_sale_enabled", True),
+        "daily_created_count": daily_data.get("global_count", 0),
+        "daily_creation_limit": engine.daily_tracker.global_daily_cap,
+        "proposals": [asdict(p) for p in proposals],
+        "staged_vouchers": sanitized_staged,
+        "pending_approvals_count": len([s for s in sanitized_staged if s.get("status") == "STAGED_NOT_SELLABLE"]),
+        "reconciliation_status": "RECONCILED_ISOLATED",
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+@router.get('/replenishment/staged')
+def replenishment_staged_vouchers(request: Request, status: str | None = None, package_code: str | None = None):
+    """Returns staged vouchers from isolated holding store with zero plaintext codes."""
+    from app.services.voucher_staging import SecureVoucherStaging
+    staging = SecureVoucherStaging()
+    records = staging.list_staged_vouchers(status=status, package_code=package_code)
+    sanitized = []
+    for r in records:
+        sanitized.append({
+            "staging_id": r.get("staging_id"),
+            "operation_id": r.get("operation_id"),
+            "package_code": r.get("package_code"),
+            "user_group_id": r.get("user_group_id"),
+            "provider_uuid": r.get("provider_uuid"),
+            "masked_code": r.get("masked_code"),
+            "code_hash": r.get("code_hash"),
+            "status": r.get("status"),
+            "is_sellable": r.get("is_sellable", False),
+            "created_at": r.get("created_at"),
+            "approved_by": r.get("approved_by"),
+            "approved_at": r.get("approved_at"),
+        })
+    return {"total": len(sanitized), "items": sanitized}
+
+
+@router.post('/replenishment/staged/{staging_id}/approve')
+def approve_staged_voucher(staging_id: str, operator_id: str = Query('ADMIN_CONSOLE')):
+    """Approves a staged voucher for import (remains non-sellable until imported)."""
+    from app.services.voucher_staging import SecureVoucherStaging, StagingNotFoundError
+    staging = SecureVoucherStaging()
+    try:
+        updated = staging.approve_for_import(staging_id, operator_id=operator_id)
+        return {
+            "status": "APPROVED",
+            "staging_id": staging_id,
+            "lifecycle_state": updated.get("lifecycle_state"),
+            "approved_by": operator_id,
+            "approved_at": updated.get("approved_at"),
+        }
+    except StagingNotFoundError:
+        raise HTTPException(status_code=404, detail=f"Staged voucher {staging_id} not found.")
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post('/replenishment/staged/{staging_id}/exclude')
+def exclude_staged_voucher(staging_id: str, reason: str = Query(..., min_length=3), operator_id: str = Query('ADMIN_CONSOLE')):
+    """Excludes a staged voucher from import."""
+    from app.services.voucher_staging import SecureVoucherStaging, StagingNotFoundError
+    staging = SecureVoucherStaging()
+    try:
+        updated = staging.exclude_voucher(staging_id, operator_id=operator_id, reason=reason)
+        return {
+            "status": "EXCLUDED",
+            "staging_id": staging_id,
+            "lifecycle_state": updated.get("lifecycle_state"),
+            "excluded_by": operator_id,
+            "reason": reason,
+        }
+    except StagingNotFoundError:
+        raise HTTPException(status_code=404, detail=f"Staged voucher {staging_id} not found.")
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.get('/replenishment/jobs')
+def list_replenishment_jobs(status: str | None = None):
+    """Lists durable replenishment jobs."""
+    from app.services.ruijie_replenishment import RuijieReplenishmentEngine
+    from dataclasses import asdict
+    engine = RuijieReplenishmentEngine()
+    jobs = engine.list_jobs(status=status)
+    return {"total": len(jobs), "jobs": [asdict(j) for j in jobs]}
+
+
+class ReplenishmentJobCreateRequest(BaseModel):
+    package_code: str
+    quantity: int | None = None
+
+
+@router.post('/replenishment/jobs')
+def create_replenishment_job(payload: ReplenishmentJobCreateRequest, operator_id: str = Query('ADMIN_CONSOLE')):
+    """Creates a replenishment proposal job in PROPOSED state."""
+    from app.services.ruijie_replenishment import RuijieReplenishmentEngine
+    from dataclasses import asdict
+    engine = RuijieReplenishmentEngine()
+    try:
+        job = engine.create_replenishment_job(
+            package_code=payload.package_code,
+            quantity=payload.quantity,
+            operator_id=operator_id,
+        )
+        return {"status": "SUCCESS", "job": asdict(job)}
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post('/replenishment/jobs/{job_id}/approve')
+def approve_replenishment_job(job_id: str, operator_id: str = Query('ADMIN_CONSOLE')):
+    """Approves a replenishment job."""
+    from app.services.ruijie_replenishment import RuijieReplenishmentEngine
+    from dataclasses import asdict
+    engine = RuijieReplenishmentEngine()
+    try:
+        job = engine.approve_job(job_id=job_id, operator_id=operator_id)
+        return {"status": "APPROVED", "job": asdict(job)}
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
 
 
 
