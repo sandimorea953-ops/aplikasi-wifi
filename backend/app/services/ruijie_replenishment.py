@@ -47,6 +47,7 @@ _ROOT = Path(__file__).resolve().parents[3]
 _DEFAULT_LOCK_FILE = _ROOT / ".private" / "ruijie_replenishment.lock"
 _DEFAULT_JOBS_FILE = _ROOT / ".private" / "replenishment_jobs.json"
 _DEFAULT_DAILY_FILE = _ROOT / ".private" / "replenishment_daily.json"
+_DEFAULT_CB_FILE = _ROOT / ".private" / "circuit_breaker.json"
 
 # Strict safety constant for M21
 LIVE_WRITES_DISABLED: bool = True
@@ -220,20 +221,59 @@ class ReplenishmentExecutionResult:
 
 
 class ReplenishmentCircuitBreaker:
-    """Failsafe circuit breaker preventing runaway write attempts upon repeated provider errors."""
+    """Failsafe circuit breaker preventing runaway write attempts upon repeated provider errors.
 
-    def __init__(self, failure_threshold: int = 3, cooldown_seconds: float = 3600.0):
+    Supports durable state persistence across worker restarts and process crashes.
+    """
+
+    def __init__(
+        self,
+        failure_threshold: int = 3,
+        cooldown_seconds: float = 3600.0,
+        state_file: Path | None = None,
+    ):
         self.failure_threshold = failure_threshold
         self.cooldown_seconds = cooldown_seconds
+        self.state_file = state_file
         self.consecutive_failures = 0
         self.last_failure_time: float = 0.0
         self.is_tripped = False
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
+        if self.state_file and self.state_file.exists():
+            self._load_state()
+
+    def _load_state(self) -> None:
+        try:
+            data = json.loads(self.state_file.read_text(encoding="utf-8"))
+            self.consecutive_failures = int(data.get("consecutive_failures", 0))
+            self.last_failure_time = float(data.get("last_failure_time", 0.0))
+            self.is_tripped = bool(data.get("is_tripped", False))
+        except Exception as e:
+            logger.warning("Could not load circuit breaker state: %s", e)
+
+    def _save_state(self) -> None:
+        if not self.state_file:
+            return
+        try:
+            payload = {
+                "consecutive_failures": self.consecutive_failures,
+                "last_failure_time": self.last_failure_time,
+                "is_tripped": self.is_tripped,
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            }
+            self.state_file.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.state_file.with_suffix(".tmp")
+            tmp.write_text(json.dumps(payload), encoding="utf-8")
+            tmp.replace(self.state_file)
+        except Exception as e:
+            logger.warning("Could not persist circuit breaker state: %s", e)
 
     def record_success(self):
         with self._lock:
             self.consecutive_failures = 0
             self.is_tripped = False
+            self.last_failure_time = 0.0
+            self._save_state()
 
     def record_failure(self):
         with self._lock:
@@ -246,6 +286,7 @@ class ReplenishmentCircuitBreaker:
                     self.consecutive_failures,
                     self.cooldown_seconds,
                 )
+            self._save_state()
 
     def can_execute(self) -> tuple[bool, str]:
         with self._lock:
@@ -261,6 +302,7 @@ class ReplenishmentCircuitBreaker:
             self.consecutive_failures = 0
             self.is_tripped = False
             self.last_failure_time = 0.0
+            self._save_state()
 
 
 class ReplenishmentDailyTracker:
@@ -331,7 +373,7 @@ class RuijieReplenishmentEngine:
     ):
         self.store = store or get_customer_store()
         self.settings = settings or get_settings()
-        self.circuit_breaker = circuit_breaker or ReplenishmentCircuitBreaker()
+        self.circuit_breaker = circuit_breaker or ReplenishmentCircuitBreaker(state_file=_DEFAULT_CB_FILE)
         self.staging = staging or SecureVoucherStaging()
         self.daily_tracker = daily_tracker or ReplenishmentDailyTracker()
         self.lock_file = lock_file or _DEFAULT_LOCK_FILE
@@ -376,8 +418,14 @@ class RuijieReplenishmentEngine:
                     "timestamp": time.time(),
                     "acquired_at": datetime.now(timezone.utc).isoformat(),
                 }
-                self.lock_file.write_text(json.dumps(payload), encoding="utf-8")
+                flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY
+                fd = os.open(str(self.lock_file), flags)
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                    f.write(json.dumps(payload))
                 return True
+            except FileExistsError:
+                # Concurrent worker acquired lock in race
+                return False
             except Exception as e:
                 logger.error("Failed to write lock file: %s", e)
                 return False
@@ -560,6 +608,68 @@ class RuijieReplenishmentEngine:
             jobs = [j for j in jobs if j.get("status") == status]
         return [ReplenishmentJob(**j) for j in jobs]
 
+    def execute_approved_job(
+        self,
+        job_id: str,
+        operator_id: str = "ADMIN_CONSOLE",
+        dry_run: bool = False,
+    ) -> ReplenishmentExecutionResult:
+        """Executes an approved replenishment job, strictly preventing replays."""
+        jobs = self._load_jobs()
+        raw = next((j for j in jobs if j["job_id"] == job_id), None)
+        if not raw:
+            raise ValueError(f"Job {job_id} not found.")
+
+        current_status = raw.get("status")
+        if current_status != "APPROVED":
+            logger.warning("Job %s cannot be executed: current status is %s", job_id, current_status)
+            raise ValueError(f"Job {job_id} cannot be executed: status is {current_status}. Replays strictly disallowed.")
+
+        # Transition to DISPATCHING
+        raw["status"] = "DISPATCHING"
+        raw.setdefault("audit_notes", []).append(f"Execution started by {operator_id} at {datetime.now(timezone.utc).isoformat()}.")
+        self._save_jobs(jobs)
+
+        proposal = ReplenishmentProposal(
+            package_code=raw["package_code"],
+            display_name=raw["package_code"],
+            current_available_stock=0,
+            low_stock_threshold=0,
+            target_batch_size=raw["requested_quantity"],
+            max_inventory_cap=raw["requested_quantity"],
+            proposed_quantity=raw["requested_quantity"],
+            urgency="APPROVED_JOB",
+            notes=f"Executing approved job {job_id}",
+            user_group_id=raw["user_group_id"],
+            auth_profile_id=raw["auth_profile_id"],
+        )
+
+        result = self.execute_proposal(
+            proposal=proposal,
+            dry_run=dry_run,
+            operator_id=operator_id,
+        )
+
+        # Update job with result
+        raw["actual_quantity_created"] = result.actual_quantity_created
+        raw["created_voucher_hashes"] = result.created_voucher_hashes
+        raw["error_message"] = result.error_message
+
+        if result.status == "SUCCESS":
+            raw["status"] = "SUCCEEDED"
+        elif result.status == "UNKNOWN_RECONCILIATION":
+            raw["status"] = "UNKNOWN_RECONCILIATION"
+            raw.setdefault("audit_notes", []).append("Provider outcome unknown; requires manual or read-only reconciliation.")
+        elif result.status == "GATED_UNAUTHORIZED":
+            raw["status"] = "GATED_UNAUTHORIZED"
+        elif "BLOCKED" in result.status or "CIRCUIT" in result.status or "LOCK" in result.status:
+            raw["status"] = result.status
+        else:
+            raw["status"] = "FAILED"
+
+        self._save_jobs(jobs)
+        return result
+
     # -------------------------------------------------------------------------
     # Execution & Safety Gating
     # -------------------------------------------------------------------------
@@ -607,7 +717,19 @@ class RuijieReplenishmentEngine:
         auto_enabled = getattr(self.settings, "auto_replenishment_enabled", False)
         stop_sale = getattr(self.settings, "stop_sale_enabled", True)
 
-        # 4. Check for Mock Provider Client (Test Execution)
+        # 4. Circuit Breaker Check
+        can_run, cb_reason = self.circuit_breaker.can_execute()
+        if not can_run:
+            return ReplenishmentExecutionResult(
+                operation_id=op_id,
+                package_code=proposal.package_code,
+                requested_quantity=proposal.proposed_quantity,
+                actual_quantity_created=0,
+                status="CIRCUIT_TRIPPED",
+                error_message=f"Replenishment blocked: {cb_reason}",
+            )
+
+        # 5. Check for Mock Provider Client (Test Execution)
         if self.mock_provider_client is not None:
             if stop_sale:
                 return ReplenishmentExecutionResult(
@@ -641,19 +763,7 @@ class RuijieReplenishmentEngine:
                 ),
             )
 
-        # 4. Circuit Breaker Check
-        can_run, cb_reason = self.circuit_breaker.can_execute()
-        if not can_run:
-            return ReplenishmentExecutionResult(
-                operation_id=op_id,
-                package_code=proposal.package_code,
-                requested_quantity=proposal.proposed_quantity,
-                actual_quantity_created=0,
-                status="CIRCUIT_TRIPPED",
-                error_message=f"Replenishment blocked: {cb_reason}",
-            )
-
-        # 5. Exclusive Concurrency Lock
+        # 6. Exclusive Concurrency Lock
         if not self._acquire_lock(op_id):
             return ReplenishmentExecutionResult(
                 operation_id=op_id,

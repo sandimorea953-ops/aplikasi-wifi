@@ -79,10 +79,10 @@ The replenishment service [`backend/app/services/ruijie_replenishment.py`](file:
 
 | # | Package Code | Display Name | Quota | Duration | Devices | Retail Price | Threshold | Target Batch | Cap | Daily Limit | userGroupId | authProfileId |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| 1 | `BOT_8JAM_2GB` | 2 GB · 8 Jam | 2,048 MB | 480 min | 1 | IDR 3,000 | 3 | 5 | 30 | 20 | 741674 | `32950535561131570729195171460393` |
+| 1 | `BOT_8JAM_2GB` | 2 GB · 8 Jam | 2,048 MB | 480 min | 1 | IDR 5,000 | 3 | 5 | 30 | 20 | 741674 | `32950535561131570729195171460393` |
 | 2 | `BOT_1HARI_5GB` | 5 GB · 24 Jam | 5,120 MB | 1,440 min | 1 | IDR 10,000 | 3 | 10 | 50 | 25 | 741675 | `96141211864576049075804115818652` |
 | 3 | `BOT_3HARI_15GB` | 15 GB · 3 Hari | 15,360 MB | 4,320 min | 1 | IDR 20,000 | 3 | 5 | 30 | 20 | 741676 | `08192626599380983348880610812841` |
-| 4 | `BOT_7HARI_30GB` | 30 GB · 7 Hari | 30,720 MB | 10,080 min | 1 | IDR 35,000 | 3 | 5 | 30 | 20 | 741679 | `45472609227312587331892947510437` |
+| 4 | `BOT_7HARI_30GB` | 30 GB · 7 Hari | 30,720 MB | 10,080 min | 1 | IDR 30,000 | 3 | 5 | 30 | 20 | 741679 | `45472609227312587331892947510437` |
 | 5 | `BOT_14HARI_50GB` | 50 GB · 14 Hari | 51,200 MB | 20,160 min | 1 | IDR 50,000 | 2 | 5 | 25 | 15 | 430316 | `07247026058832460718608003352989` |
 | 6 | `BOT_30HARI_80GB` | 80 GB · 30 Hari | 81,920 MB | 43,200 min | 1 | IDR 80,000 | 2 | 5 | 25 | 15 | 430305 | `40303967522470421851970081290112` |
 | 7 | `BOT_30HARI_100GB` | 100 GB · 30 Hari | 102,400 MB | 43,200 min | 1 | IDR 100,000 | 2 | 5 | 25 | 15 | 430317 | `35474051005060156522593662159232` |
@@ -234,26 +234,40 @@ $$\text{CREATED} \longrightarrow \text{PROVIDER\_VERIFIED} \longrightarrow \text
 | `test_16` | Strict `STOP_SALE=True` and `LIVE_WRITES_DISABLED=True` fail-closed enforcement | **PASS** |
 | `test_17` | `ReplenishmentLifecycleState` state machine transitions and validation | **PASS** |
 | `test_18` | Admin replenishment endpoints, authorization, and secret rejection | **PASS** |
+| `test_19` | Circuit breaker persistence surviving worker restarts and process crashes | **PASS** |
+| `test_20` | Approved job queue execution and strict replay prevention | **PASS** |
+| `test_21` | Provider timeout transitions to UNKNOWN_RECONCILIATION without replay | **PASS** |
+| `test_22` | Concurrent worker race on stale lock resolved atomically via `O_EXCL` | **PASS** |
+| `test_23` | Daily creation limit tracking persistence surviving worker restart | **PASS** |
+| `test_24` | Duplicate scheduler invocation rejected with `LOCK_FAILED` while in-flight | **PASS** |
 
-### 7.2 Full Backend Test Suite Regression
+### 7.2 Full Backend Test Suite Authoritative Reconciliation
 **Discovery Scope:** All 44 test modules in `backend/tests/`  
 **Execution Command:** Python `unittest` discovery across entire backend test tree  
+**Git Revision Tested:** `82b7a61cad38657830059035b8a2a9a1d4158b2e`  
+**Execution Time:** 155.816 seconds  
 **Results:**
 ```
-Ran 1204 tests in 154.373s
+Ran 1204 tests in 155.816s
 
 OK (skipped=223)
 
-============================================================
-FULL BACKEND TEST REGRESSION SUMMARY:
-  Total Discovered: 1269
-  Tests Run:        1204
-  Passed:           1204
-  Failed:           0
-  Errors:           0
-  Skipped:          223
-  Execution Time:   155.737s
-============================================================
+=================================================================
+AUTHORITATIVE BACKEND TEST SUITE RECONCILIATION:
+  Total Discovered:     1269
+  Total Tests Run:      1204
+  Actually Passed:      981
+  Skipped:              223
+  Failed:               0
+  Errors:               0
+  Sum (Passed+Skipped): 1204 (equals testsRun: True)
+  Difference (Discovered - testsRun): 65
+  Execution Time:       157.944s
+=================================================================
+
+Skipped Test Reasons Breakdown:
+  [221 tests] Optional PostgreSQL test database/URL not configured (SQLite WAL active)
+  [2 tests]   Windows symlink creation unprivileged/unavailable in sandbox
 ```
 
 ### 7.3 Frontend Test Suite Regression

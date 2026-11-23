@@ -1113,6 +1113,40 @@
           "status": "COMPLETE"
         }
       }
+    },
+    "WS36_M21_1_FINAL_PRODUCTION_ACCEPTANCE": {
+      "name": "BICONNECT M21.1 — Final Verification & Safe Production Acceptance",
+      "status": "M21_1_ENGINEERING_ACCEPTED — PRODUCTION_RELEASE_VERIFIED_OR_READY — LIVE_WRITES_DISABLED",
+      "tasks": {
+        "WS36-T01": {
+          "title": "Test Result Reconciliation (Authoritative breakdown: 1,204 tests executed, 981 passed, 223 skipped, 0 failed, 0 errors in 155.8s on commit 82b7a61; mathematical identity 981 + 223 = 1,204 verified)",
+          "status": "COMPLETE"
+        },
+        "WS36-T02": {
+          "title": "Persistence and Concurrency Audit (Circuit breaker and daily limits persist to disk across process restarts; atomic lock acquisition via os.O_CREAT | os.O_EXCL eliminates simultaneous writes; replay prevention in execute_approved_job; 24/24 tests pass in 2.23s)",
+          "status": "COMPLETE"
+        },
+        "WS36-T03": {
+          "title": "Staging Durability Revalidation (M20.2 pilot voucher ba2ae3bc6feb45f8b17d3d0317201f4a verified intact in STG-95B24E6B0714 with AES-256-GCM cipher, untracked by git, non-sellable, 0 prod mutations)",
+          "status": "COMPLETE"
+        },
+        "WS36-T04": {
+          "title": "Official Price Integrity (Verified BOT_30HARI_150GB_1HP = IDR 35,000 and BOT_2AKUN_150GB = IDR 150,000 across backend domain, WhatsApp customer router, checkout order staging, and payment adapters)",
+          "status": "COMPLETE"
+        },
+        "WS36-T05": {
+          "title": "Production Release Packaging (Built atomic release bundle v2026.11.23-m21.1-20261123T033835Z-efa96e8f4f, SHA-256 dafcb9c172725c15bfa6d470445df6f50c12ea8f2cf7cb9787571063434e4a6e, 169 files; smoke passed; status READY_FOR_DEPLOYMENT)",
+          "status": "COMPLETE"
+        },
+        "WS36-T06": {
+          "title": "Final Regression Suite (110/110 targeted integration tests PASS, 37/37 admin dashboard tests PASS, tsc 0 errors, Vite production build PASS, public API /health 200 OK)",
+          "status": "COMPLETE"
+        },
+        "WS36-T07": {
+          "title": "Milestone Documentation (docs/M21_1_FINAL_PRODUCTION_ACCEPTANCE.md authored and docs/M21_AUTOMATIC_REPLENISHMENT_ACCEPTANCE.md updated)",
+          "status": "COMPLETE"
+        }
+      }
     }
   }
 }

@@ -584,6 +584,194 @@ class RuijieReplenishmentTestSuite(unittest.TestCase):
             app.state.settings.admin_password_hash = orig_hash
             app.state.settings.environment = orig_env
 
+    # -------------------------------------------------------------------------
+    # Milestone M21.1: Persistence, Concurrency & Restart Audit Tests
+    # -------------------------------------------------------------------------
+
+    def test_19_circuit_breaker_persistence_and_survives_worker_restart(self):
+        """Circuit breaker state persists to disk and survives worker restarts / process crashes."""
+        cb_file = self.tmp / "test_cb_persistence.json"
+        cb1 = ReplenishmentCircuitBreaker(failure_threshold=2, cooldown_seconds=120.0, state_file=cb_file)
+
+        # Record 2 failures -> should trip
+        cb1.record_failure()
+        self.assertFalse(cb1.is_tripped)
+        cb1.record_failure()
+        self.assertTrue(cb1.is_tripped)
+
+        # Worker 1 crashes / restarts. Worker 2 boots with new instance pointing to same file.
+        cb2 = ReplenishmentCircuitBreaker(failure_threshold=2, cooldown_seconds=120.0, state_file=cb_file)
+        self.assertTrue(cb2.is_tripped)
+        can_run, reason = cb2.can_execute()
+        self.assertFalse(can_run)
+        self.assertIn("CIRCUIT_TRIPPED", reason)
+
+        # Record success resets persisted state
+        cb2.record_success()
+        self.assertFalse(cb2.is_tripped)
+
+        # Worker 3 boots: verifies reset persisted
+        cb3 = ReplenishmentCircuitBreaker(failure_threshold=2, cooldown_seconds=120.0, state_file=cb_file)
+        self.assertFalse(cb3.is_tripped)
+        can_run3, _ = cb3.can_execute()
+        self.assertTrue(can_run3)
+
+    def test_20_job_execution_lifecycle_and_replay_prevention(self):
+        """Approved jobs execute cleanly and cannot be replayed automatically."""
+        mock_provider = MagicMock(return_value={
+            "vouchers": [
+                {"code": "vch-persist-01", "uuid": "uuid-persist-01"},
+                {"code": "vch-persist-02", "uuid": "uuid-persist-02"},
+            ]
+        })
+        engine = RuijieReplenishmentEngine(
+            store=self.mock_store,
+            settings=self.settings,
+            circuit_breaker=self.cb,
+            staging=self.staging,
+            daily_tracker=self.daily_tracker,
+            lock_file=self.lock_file,
+            jobs_file=self.jobs_file,
+            mock_provider_client=mock_provider,
+        )
+
+        job = engine.create_replenishment_job("BOT_8JAM_2GB", quantity=2, operator_id="OP-CREATOR")
+        self.assertEqual(job.status, "PROPOSED")
+
+        # Unapproved job cannot be executed
+        with self.assertRaises(ValueError) as ctx:
+            engine.execute_approved_job(job.job_id, operator_id="OP-EXECUTOR")
+        self.assertIn("status is PROPOSED", str(ctx.exception))
+
+        # Approve job
+        engine.approve_job(job.job_id, operator_id="OP-SUPERVISOR")
+
+        # Execute approved job
+        with patch.object(self.settings, "auto_replenishment_enabled", True), \
+             patch.object(self.settings, "stop_sale_enabled", False):
+            result = engine.execute_approved_job(job.job_id, operator_id="OP-EXECUTOR")
+
+        self.assertEqual(result.status, "SUCCESS")
+        self.assertEqual(result.actual_quantity_created, 2)
+
+        # Verify job status in queue transitioned to SUCCEEDED
+        jobs = engine.list_jobs()
+        updated_job = next(j for j in jobs if j.job_id == job.job_id)
+        self.assertEqual(updated_job.status, "SUCCEEDED")
+        self.assertEqual(updated_job.actual_quantity_created, 2)
+
+        # Replay attempt MUST raise ValueError
+        with self.assertRaises(ValueError) as ctx:
+            with patch.object(self.settings, "auto_replenishment_enabled", True), \
+                 patch.object(self.settings, "stop_sale_enabled", False):
+                engine.execute_approved_job(job.job_id, operator_id="OP-ATTACKER")
+        self.assertIn("Replays strictly disallowed", str(ctx.exception))
+
+    def test_21_job_execution_unknown_outcome_reconciliation_required(self):
+        """Jobs experiencing provider timeout transition to UNKNOWN_RECONCILIATION and disallow replay."""
+        mock_provider = MagicMock(return_value={"timeout": True})
+        engine = RuijieReplenishmentEngine(
+            store=self.mock_store,
+            settings=self.settings,
+            circuit_breaker=self.cb,
+            staging=self.staging,
+            daily_tracker=self.daily_tracker,
+            lock_file=self.lock_file,
+            jobs_file=self.jobs_file,
+            mock_provider_client=mock_provider,
+        )
+
+        job = engine.create_replenishment_job("BOT_1HARI_5GB", quantity=5, operator_id="OP-OPS")
+        engine.approve_job(job.job_id, operator_id="OP-SUPERVISOR")
+
+        with patch.object(self.settings, "auto_replenishment_enabled", True), \
+             patch.object(self.settings, "stop_sale_enabled", False):
+            result = engine.execute_approved_job(job.job_id, operator_id="OP-DISPATCHER")
+
+        self.assertEqual(result.status, "UNKNOWN_RECONCILIATION")
+
+        # Job is stored as UNKNOWN_RECONCILIATION
+        jobs = engine.list_jobs()
+        job_rec = next(j for j in jobs if j.job_id == job.job_id)
+        self.assertEqual(job_rec.status, "UNKNOWN_RECONCILIATION")
+
+        # Automatic replay blocked: must reconcile first
+        with self.assertRaises(ValueError) as ctx:
+            engine.execute_approved_job(job.job_id, operator_id="OP-DISPATCHER")
+        self.assertIn("Replays strictly disallowed", str(ctx.exception))
+
+    def test_22_concurrent_worker_stale_lock_atomic_race(self):
+        """Atomic lock acquisition guarantees exactly one worker wins during stale lock recovery."""
+        stale_time = time.time() - 400.0  # 400s old
+        self.lock_file.write_text(json.dumps({"op_id": "OP-EXPIRED", "timestamp": stale_time}))
+
+        acquired_ops = []
+        def attempt_acquire(worker_id):
+            if self.engine._acquire_lock(f"OP-{worker_id}", timeout_seconds=300.0):
+                acquired_ops.append(worker_id)
+
+        import threading
+        t1 = threading.Thread(target=attempt_acquire, args=("WORKER-1",))
+        t2 = threading.Thread(target=attempt_acquire, args=("WORKER-2",))
+
+        t1.start()
+        t2.start()
+        t1.join()
+        t2.join()
+
+        # Exactly ONE worker must have acquired the lock
+        self.assertEqual(len(acquired_ops), 1)
+        self.engine._release_lock()
+
+    def test_23_daily_limit_persistence_survives_worker_restart(self):
+        """Daily limit tracking persists across worker restarts."""
+        daily_file = self.tmp / "test_daily_restart.json"
+        tracker1 = ReplenishmentDailyTracker(tracker_file=daily_file, global_daily_cap=10)
+
+        # Record 4 creations for BOT_8JAM_2GB
+        tracker1.record_creation("BOT_8JAM_2GB", 4)
+        data1 = tracker1.load_data()
+        self.assertEqual(data1["global_count"], 4)
+        self.assertEqual(data1["packages"]["BOT_8JAM_2GB"], 4)
+
+        # Worker restarts: tracker2 loads from same file
+        tracker2 = ReplenishmentDailyTracker(tracker_file=daily_file, global_daily_cap=10)
+        can_run, reason = tracker2.can_create("BOT_8JAM_2GB", 5, package_daily_limit=6)
+        # 4 + 5 = 9 > package limit of 6
+        self.assertFalse(can_run)
+        self.assertIn("package daily limit", reason.lower())
+
+        # But 2 more is fine (4 + 2 = 6 <= 6)
+        can_run2, _ = tracker2.can_create("BOT_8JAM_2GB", 2, package_daily_limit=6)
+        self.assertTrue(can_run2)
+
+    def test_24_duplicate_scheduler_invocation_concurrency_rejection(self):
+        """A duplicate scheduler invocation while an operation is in-flight returns LOCK_FAILED."""
+        # Hold lock manually
+        self.assertTrue(self.engine._acquire_lock("OP-IN-FLIGHT-01"))
+
+        proposal = ReplenishmentProposal(
+            package_code="BOT_1HARI_5GB",
+            display_name="5 GB",
+            current_available_stock=0,
+            low_stock_threshold=3,
+            target_batch_size=5,
+            max_inventory_cap=30,
+            proposed_quantity=5,
+            urgency="CRITICAL",
+            notes="Low stock",
+        )
+
+        with patch.object(self.settings, "auto_replenishment_enabled", True), \
+             patch.object(self.settings, "stop_sale_enabled", False):
+            result = self.engine.execute_proposal(proposal, dry_run=False)
+
+        self.assertEqual(result.status, "LOCK_FAILED")
+        self.assertIn("in-flight", result.error_message)
+
+        # Release lock
+        self.engine._release_lock()
+
 
 if __name__ == "__main__":
     unittest.main()
