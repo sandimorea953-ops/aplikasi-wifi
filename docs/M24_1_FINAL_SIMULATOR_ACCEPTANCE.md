@@ -5,8 +5,8 @@
 **Primary Authors / Roles:** Principal Backend Engineer, Frontend Engineer, Security Engineer, QA Lead, DevOps Engineer  
 **Project Workspace:** `c:\Users\CYBORG\BiConnect`  
 **Current Active Production Release:** `v2026.11.23-m21.1-20261123T033835Z-efa96e8f4f` on VPS `139.190.99.196`  
-**Candidate Release Package:** `v2026.11.23-m24-20261123T093257Z-7cd7daa85a`  
-**Candidate Release Checksum (SHA-256):** `8cbc419b3c153466b4e94424c72caf45b7054f8fdee70f8a90b091832c4a5458`  
+**Candidate Release Package:** `v2026.11.23-m24-20261123T093733Z-7cd7daa85a`  
+**Candidate Release Checksum (SHA-256):** `7d8507a00539c55f4f23bd03db8326b505e30b802ab3f21918be198089db4d0a`  
 **Rollback Baseline:** `v2026.11.22-m17.1-20261122T020310Z-ac4feeb9ec` / `v2026.11.23-m21.1-20261123T033835Z-efa96e8f4f`  
 **Active Production Inventory:** 39 `AVAILABLE`, 1 `QUARANTINED` (`INV-388279CFE5E1`)  
 
@@ -168,8 +168,8 @@ A new atomic release candidate bundle was packaged incorporating all M24.1 secur
 ### Candidate Release Details
 - **Release Tag:** `v2026.11.23-m24-20261123T093257Z-7cd7daa85a`
 - **Source SHA-256:** `7cd7daa85a4a35fa42158be8a455ba10c80b43de5ed56c7bc191c2d624c162a9`
-- **Archive Path:** `backend/test-output/releases/v2026.11.23-m24-20261123T093257Z-7cd7daa85a/v2026.11.23-m24-20261123T093257Z-7cd7daa85a.tar.gz`
-- **Archive SHA-256 Checksum:** `8cbc419b3c153466b4e94424c72caf45b7054f8fdee70f8a90b091832c4a5458`
+- **Archive Path:** `backend/test-output/releases/v2026.11.23-m24-20261123T093733Z-7cd7daa85a/v2026.11.23-m24-20261123T093733Z-7cd7daa85a.tar.gz`
+- **Archive SHA-256 Checksum:** `7d8507a00539c55f4f23bd03db8326b505e30b802ab3f21918be198089db4d0a`
 - **Manifest File:** `MANIFEST.json` (Exact 170 files, SHA-256 verified)
 - **Mandatory Safety Flags Enforced in Manifest:**
   - `BICONNECT_STOP_SALE_ENABLED`: `true`
