@@ -1223,6 +1223,36 @@
           "status": "COMPLETE"
         }
       }
+    },
+    "WS39_M23_WHATSAPP_PRODUCTION_RECOVERY": {
+      "name": "BICONNECT M23 — WhatsApp Production Recovery & Readiness",
+      "status": "M23_WHATSAPP_ENGINEERING_READY — META_RESTRICTION_PENDING",
+      "tasks": {
+        "WS39-T01": {
+          "title": "Meta Account Restriction Audit: Audited WABA 938285798175147 and Error 131031 trace, verified inbound functional / outbound dropped at edge, confirmed zero-circumvention policy, prepared formal appeal template for Meta Business Suite",
+          "status": "COMPLETE"
+        },
+        "WS39-T02": {
+          "title": "Provider Security Audit: Verified credential protection (SecretStr, 0600 filesystem permissions), raw body HMAC-SHA256 signature verification on Meta and API.CO.ID, durable WAMID deduplication (24h TTL), logging redaction, and 7-step rotation runbook",
+          "status": "COMPLETE"
+        },
+        "WS39-T03": {
+          "title": "Complete Customer Flows: Verified all 10 BOT packages with official prices (BOT_30HARI_150GB_1HP IDR 35,000, BOT_2AKUN_150GB IDR 150,000), duration, device limits, quota MB, order staging, mock payment, voucher delivery, quota check, devices, history, repurchase, and cross-customer isolation",
+          "status": "COMPLETE"
+        },
+        "WS39-T04": {
+          "title": "Webhook & Interactive Acceptance: 10/10 PASS (GET challenge, HMAC validation, body tampering rejection, WAMID dedup, list reply, button reply, stale clicks, persistence, isolation, anti-loop)",
+          "status": "COMPLETE"
+        },
+        "WS39-T05": {
+          "title": "Production Readiness: Verified production VPS daemons active, Nginx 30r/s rate limits, public HTTPS /health HTTP 200, Cloudflare Zero Trust protection, safety flags (STOP_SALE=true, WhatsApp MOCK)",
+          "status": "COMPLETE"
+        },
+        "WS39-T06": {
+          "title": "Documentation & Acceptance Matrix: Authored docs/M23_WHATSAPP_PRODUCTION_RECOVERY.md, updated readiness matrix, blocker register, and master progress JSON",
+          "status": "COMPLETE"
+        }
+      }
     }
   }
 }
