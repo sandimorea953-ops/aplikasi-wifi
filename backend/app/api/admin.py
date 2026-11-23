@@ -955,5 +955,65 @@ def approve_replenishment_job(job_id: str, operator_id: str = Query('ADMIN_CONSO
         raise HTTPException(status_code=400, detail=str(e))
 
 
+# -----------------------------------------------------------------------------
+# WHATSAPP COMMERCE ENGINE & LOCAL SIMULATOR (M24)
+# -----------------------------------------------------------------------------
+class SimulatorMessageRequest(BaseModel):
+    phone: str
+    text: str = ""
+    selected_id: str | None = None
+
+
+class SimulatorPaymentRequest(BaseModel):
+    phone: str
+    order_id: str | None = None
+    payment_method: str = "QRIS"
+
+
+class SimulatorResetRequest(BaseModel):
+    phone: str
+
+
+@router.get('/simulator/state')
+def get_simulator_state(phone: str = Query('62895618314660')):
+    """Returns the current state and conversation thread of the WhatsApp simulator."""
+    from app.services.whatsapp_simulator_service import WhatsAppSimulatorService
+    sim = WhatsAppSimulatorService()
+    return sim.get_simulator_state(phone)
+
+
+@router.post('/simulator/message')
+def send_simulator_message(payload: SimulatorMessageRequest):
+    """Sends a customer message (text or interactive button/selection) into the simulator."""
+    from app.services.whatsapp_simulator_service import WhatsAppSimulatorService
+    sim = WhatsAppSimulatorService()
+    return sim.send_message(
+        phone=payload.phone,
+        text=payload.text,
+        selected_id=payload.selected_id,
+    )
+
+
+@router.post('/simulator/simulate-payment')
+def simulate_order_payment(payload: SimulatorPaymentRequest):
+    """Simulates payment verification for the staged order in the simulator."""
+    from app.services.whatsapp_simulator_service import WhatsAppSimulatorService
+    sim = WhatsAppSimulatorService()
+    return sim.simulate_payment(
+        phone=payload.phone,
+        order_id=payload.order_id,
+        payment_method=payload.payment_method,
+    )
+
+
+@router.post('/simulator/reset')
+def reset_simulator_session(payload: SimulatorResetRequest):
+    """Resets the simulator session for the specified customer phone."""
+    from app.services.whatsapp_simulator_service import WhatsAppSimulatorService
+    sim = WhatsAppSimulatorService()
+    return sim.reset_session(payload.phone)
+
+
+
 
 

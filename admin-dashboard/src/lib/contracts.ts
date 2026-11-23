@@ -103,6 +103,9 @@ export function validateAdminResponse(path: string, value: unknown): unknown {
   if (route==='/packages') {
     list(value).forEach(v=>{ const r=obj(v);str(r.code);['price_idr','quota_mb','duration_minutes','max_devices','speed_mbps'].forEach(k=>num(r[k]));nullable(r.user_group_id,num) });return value
   }
+  if (route.startsWith('/simulator')) {
+    return value
+  }
   const r=obj(value)
   // Connector health, Network AI, and Real Inventory have their own provenance/vocabulary.
   if(route!=='/whatsapp-status' && !route.startsWith('/network-ai') && route !== '/real-inventory') provenance(r)

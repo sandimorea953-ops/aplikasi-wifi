@@ -30,6 +30,7 @@ import uuid
 
 from app.domain.packages import PACKAGES, InternetPackage, get_package_by_code
 from app.domain.interactive_messages import list_message, buttons_message
+from app.domain.whatsapp_contract import CustomerInboundMessage, CustomerOutboundMessage
 from app.domain.order_snapshot import (
     OrderSnapshot,
     VoucherSnapshot,
@@ -1784,6 +1785,12 @@ class CustomerSessionRouter:
             self.last_interactive = self.get_fallback_interactive()
             return (self.get_fallback_text(), "FALLBACK_REPLY", self.state)
 
+        # Global Main Menu Navigation (P2/P3): If user clicks any main menu row, transition to MENU and execute
+        if sel and sel.startswith("menu_"):
+            if self.state in ("PURCHASE", "PACKAGE_DETAIL"):
+                self._cancel_current_order_in_store()
+            self.state = "MENU"
+
         # ---------------------------------------------------------------------
         # STATE: MENU
         # ---------------------------------------------------------------------
@@ -2592,3 +2599,19 @@ class CustomerSessionRouter:
     def process_input(self, text: str, selected_id: str = "") -> tuple[str, str, str]:
         """Backwards-compatible alias for process()."""
         return self.process(text, selected_id)
+
+    def process_inbound(self, msg: CustomerInboundMessage) -> CustomerOutboundMessage:
+        """Processes a provider-agnostic CustomerInboundMessage and produces a CustomerOutboundMessage."""
+        reply_text, reply_phase, new_state = self.process(text=msg.text, selected_id=msg.selected_id or "")
+        interactive_payload = self.get_current_interactive()
+        order_id = self.current_order.order_id if self.current_order else None
+        return CustomerOutboundMessage(
+            recipient_phone=self.recipient,
+            body_text=reply_text,
+            phase=reply_phase,
+            state=new_state,
+            interactive=interactive_payload,
+            fallback_text=reply_text,
+            order_id=order_id,
+        )
+

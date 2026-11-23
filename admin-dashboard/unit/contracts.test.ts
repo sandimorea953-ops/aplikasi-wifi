@@ -262,4 +262,17 @@ test('replenishment contracts validate proposals, staged holding, and reject sec
   assert.throws(() => validateAdminResponse('/replenishment/proposals', { ...repl, secret: 'leak' }), ContractError)
 })
 
+test('simulator contracts validate simulator state and reject secrets', () => {
+  const simState = {
+    customer: { phone: '62895618314660', phone_masked: '628***4660' },
+    router_state: 'MENU',
+    thread: [],
+    packages: [],
+    standard_customers: [],
+  }
+  assert.equal(validateAdminResponse('/simulator/state', simState), simState)
+  assert.throws(() => validateAdminResponse('/simulator/state', { ...simState, password: 'leak' }), ContractError)
+  assert.throws(() => validateAdminResponse('/simulator/state', { ...simState, secret: 'leak' }), ContractError)
+})
+
 

@@ -265,6 +265,10 @@ class CustomerDataStore:
                 CREATE INDEX IF NOT EXISTS ix_orders_phone ON customer_orders (customer_phone, created_at DESC);
             """)
 
+            add_column(conn, "customer_orders", "payment_method")
+            add_column(conn, "customer_orders", "va_number")
+            add_column(conn, "customer_orders", "payment_reference")
+            add_column(conn, "customer_orders", "payment_expired_at")
             add_column(conn, "customer_orders", "payment_url")
 
             conn.executescript("""
