@@ -1,10 +1,13 @@
 from datetime import datetime, timezone
+import logging
 import os
 from typing import Literal
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+
+logger = logging.getLogger("biconnect.admin")
 
 from app.core.admin_auth import require_admin
 from app.db.models import Order, OrderStatus
@@ -956,62 +959,107 @@ def approve_replenishment_job(job_id: str, operator_id: str = Query('ADMIN_CONSO
 
 
 # -----------------------------------------------------------------------------
-# WHATSAPP COMMERCE ENGINE & LOCAL SIMULATOR (M24)
+# WHATSAPP COMMERCE ENGINE & LOCAL SIMULATOR (M24 / M24.1)
 # -----------------------------------------------------------------------------
+def check_simulator_access(request: Request):
+    """Enforces that simulator endpoints are disabled in production environments by default."""
+    settings = getattr(request.app.state, "settings", None)
+    if settings:
+        env = getattr(settings, "environment", "development").lower()
+        if env == "production":
+            sim_enabled = (
+                getattr(settings, "admin_simulator_enabled", False)
+                or os.getenv("BICONNECT_ADMIN_SIMULATOR_ENABLED", "false").lower() in ("true", "1")
+            )
+            if not sim_enabled:
+                raise HTTPException(
+                    status_code=403,
+                    detail="WhatsApp Simulator routes are disabled in production environments by default."
+                )
+
+
 class SimulatorMessageRequest(BaseModel):
-    phone: str
-    text: str = ""
-    selected_id: str | None = None
+    phone: str = Field(..., pattern=r"^628[0-9]{7,13}$", description="Customer synthetic WhatsApp phone in E.164")
+    text: str = Field("", max_length=1000)
+    selected_id: str | None = Field(None, max_length=100)
 
 
 class SimulatorPaymentRequest(BaseModel):
-    phone: str
-    order_id: str | None = None
-    payment_method: str = "QRIS"
+    phone: str = Field(..., pattern=r"^628[0-9]{7,13}$", description="Customer synthetic WhatsApp phone in E.164")
+    order_id: str | None = Field(None, max_length=64)
+    payment_method: str = Field("QRIS", max_length=32)
 
 
 class SimulatorResetRequest(BaseModel):
-    phone: str
+    phone: str = Field(..., pattern=r"^628[0-9]{7,13}$", description="Customer synthetic WhatsApp phone in E.164")
 
 
 @router.get('/simulator/state')
-def get_simulator_state(phone: str = Query('62895618314660')):
+def get_simulator_state(request: Request, phone: str = Query('62895618314660', pattern=r"^628[0-9]{7,13}$")):
     """Returns the current state and conversation thread of the WhatsApp simulator."""
+    check_simulator_access(request)
     from app.services.whatsapp_simulator_service import WhatsAppSimulatorService
     sim = WhatsAppSimulatorService()
-    return sim.get_simulator_state(phone)
+    try:
+        return sim.get_simulator_state(phone)
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Simulator state retrieval error: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail="Failed to load simulator state.")
 
 
 @router.post('/simulator/message')
-def send_simulator_message(payload: SimulatorMessageRequest):
+def send_simulator_message(request: Request, payload: SimulatorMessageRequest):
     """Sends a customer message (text or interactive button/selection) into the simulator."""
+    check_simulator_access(request)
     from app.services.whatsapp_simulator_service import WhatsAppSimulatorService
     sim = WhatsAppSimulatorService()
-    return sim.send_message(
-        phone=payload.phone,
-        text=payload.text,
-        selected_id=payload.selected_id,
-    )
+    try:
+        return sim.send_message(
+            phone=payload.phone,
+            text=payload.text,
+            selected_id=payload.selected_id,
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Simulator message error: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail="Failed to process simulator message.")
 
 
 @router.post('/simulator/simulate-payment')
-def simulate_order_payment(payload: SimulatorPaymentRequest):
+def simulate_order_payment(request: Request, payload: SimulatorPaymentRequest):
     """Simulates payment verification for the staged order in the simulator."""
+    check_simulator_access(request)
     from app.services.whatsapp_simulator_service import WhatsAppSimulatorService
     sim = WhatsAppSimulatorService()
-    return sim.simulate_payment(
-        phone=payload.phone,
-        order_id=payload.order_id,
-        payment_method=payload.payment_method,
-    )
+    try:
+        return sim.simulate_payment(
+            phone=payload.phone,
+            order_id=payload.order_id,
+            payment_method=payload.payment_method,
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Simulator payment error: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail="Failed to simulate payment.")
 
 
 @router.post('/simulator/reset')
-def reset_simulator_session(payload: SimulatorResetRequest):
+def reset_simulator_session(request: Request, payload: SimulatorResetRequest):
     """Resets the simulator session for the specified customer phone."""
+    check_simulator_access(request)
     from app.services.whatsapp_simulator_service import WhatsAppSimulatorService
     sim = WhatsAppSimulatorService()
-    return sim.reset_session(payload.phone)
+    try:
+        return sim.reset_session(payload.phone)
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Simulator reset error: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail="Failed to reset simulator session.")
 
 
 

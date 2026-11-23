@@ -8,7 +8,9 @@ from dataclasses import asdict
 from datetime import datetime, timezone
 import logging
 import os
+from pathlib import Path
 import re
+import threading
 import time
 from typing import Any
 import uuid
@@ -21,6 +23,42 @@ from app.domain.whatsapp_contract import CustomerInboundMessage, CustomerMessage
 from app.services.customer_router import CustomerSessionRouter, mask_phone
 
 logger = logging.getLogger("biconnect.whatsapp_simulator")
+
+
+class SecurityViolationError(RuntimeError):
+    """Raised when an unauthorized or unsafe database path is attached to the simulator."""
+    pass
+
+
+def get_simulator_vault_path() -> Path:
+    """Returns the dedicated, isolated database path for simulator commerce data."""
+    env_path = os.getenv("BICONNECT_SIMULATOR_DB_PATH")
+    if env_path:
+        return Path(env_path)
+    base_dir = Path(__file__).resolve().parents[2] / ".private"
+    base_dir.mkdir(parents=True, exist_ok=True)
+    return base_dir / "simulator_vault.sqlite"
+
+
+ALLOWED_SIMULATOR_PREFIXES = (
+    "628956183",  # Admin / QA Lead range
+    "628123456",  # Single device test customer
+    "628512345",  # Multi-device test customer
+    "628999999",  # Renewal test customer
+    "628000000",  # General synthetic
+    "628888888",  # Stress / concurrency test range
+)
+
+
+def is_synthetic_phone(phone: str) -> bool:
+    """Validates whether a phone number belongs to the authorized synthetic test range."""
+    clean = normalize_phone(phone)
+    if not clean.isdigit() or len(clean) < 10 or len(clean) > 16:
+        return False
+    if not clean.startswith("628"):
+        return False
+    return any(clean.startswith(p) for p in ALLOWED_SIMULATOR_PREFIXES)
+
 
 STANDARD_SIMULATOR_CUSTOMERS = [
     {
@@ -61,13 +99,39 @@ class WhatsAppSimulatorService:
             cls._instance._initialized = False
         return cls._instance
 
+    @classmethod
+    def reset_instance(cls):
+        """Resets the singleton instance for isolated test execution."""
+        cls._instance = None
+
     def __init__(self, store: CustomerDataStore | None = None):
-        if self._initialized:
+        if getattr(self, "_initialized", False):
             return
-        self.store = store or get_customer_store()
+
+        target_store = store
+        if target_store is None:
+            target_store = CustomerDataStore(get_simulator_vault_path())
+
+        # FAIL-CLOSED AUDIT CHECK: Strictly prohibit production customer_vault.sqlite
+        resolved_db = str(Path(target_store.db_path).resolve()).replace("\\", "/")
+        if "customer_vault.sqlite" in resolved_db and not ("test" in resolved_db.lower() or "simulator" in resolved_db.lower()):
+            raise SecurityViolationError(
+                f"SECURITY VIOLATION: WhatsAppSimulatorService cannot attach to production customer vault {resolved_db}. "
+                "Simulator must use dedicated simulator_vault.sqlite to guarantee zero contamination of production records."
+            )
+
+        self.store = target_store
         self._routers: dict[str, CustomerSessionRouter] = {}
         self._threads: dict[str, list[dict[str, Any]]] = {}
+        self._phone_locks: dict[str, threading.Lock] = {}
+        self._global_lock = threading.Lock()
         self._initialized = True
+
+    def _get_phone_lock(self, clean_phone: str) -> threading.Lock:
+        with self._global_lock:
+            if clean_phone not in self._phone_locks:
+                self._phone_locks[clean_phone] = threading.Lock()
+            return self._phone_locks[clean_phone]
 
     def get_router(self, phone: str) -> CustomerSessionRouter:
         clean = normalize_phone(phone)
@@ -89,35 +153,58 @@ class WhatsAppSimulatorService:
         return self._threads.get(clean, [])
 
     def reset_session(self, phone: str) -> dict[str, Any]:
-        """Resets the customer conversation session to initial MENU state."""
+        """Resets the customer conversation session to initial MENU state and cancels unfulfilled simulator drafts."""
         clean = normalize_phone(phone)
-        router = self.get_router(clean)
-        router.state = "MENU"
-        router.current_order = None
-        router.last_selected_pkg = None
-        router.active_demo_voucher = None
-        router.last_interactive = router.get_menu_interactive()
-        router.action_token = None
-        router.pending_unbind_voucher = None
-        router.pending_unbind_mac = None
+        phone_lock = self._get_phone_lock(clean)
+        with phone_lock:
+            router = self.get_router(clean)
+            
+            # Cancel active draft orders in simulator store
+            if router.current_order:
+                try:
+                    cancelled = router.current_order.with_status(OrderStatus.CANCELLED, PaymentStatus.FAILED)
+                    self.store.save_order(cancelled)
+                except Exception:
+                    pass
 
-        # Reset thread with initial welcome message
-        welcome_outbound = router.process_inbound(
-            CustomerInboundMessage.from_simulator(clean, text="menu")
-        )
-        self._threads[clean] = [
-            {
-                "id": f"msg-{uuid.uuid4().hex[:8]}",
-                "direction": "outbound",
-                "sender": "BiConnect Hotspot Bot",
-                "body": welcome_outbound.body_text,
-                "phase": welcome_outbound.phase,
-                "state": welcome_outbound.state,
-                "interactive": welcome_outbound.to_simulator_wire(),
-                "timestamp": time.time(),
-            }
-        ]
-        return self.get_simulator_state(clean)
+            router.state = "MENU"
+            router.current_order = None
+            router.last_selected_pkg = None
+            router.active_demo_voucher = None
+            router.last_interactive = router.get_menu_interactive()
+            router.action_token = None
+            router.pending_unbind_voucher = None
+            router.pending_unbind_mac = None
+
+            # Reset thread with initial welcome message
+            welcome_outbound = router.process_inbound(
+                CustomerInboundMessage.from_simulator(clean, text="menu")
+            )
+            self._threads[clean] = [
+                {
+                    "id": f"msg-{uuid.uuid4().hex[:8]}",
+                    "direction": "outbound",
+                    "sender": "BiConnect Hotspot Bot",
+                    "body": welcome_outbound.body_text,
+                    "phase": welcome_outbound.phase,
+                    "state": welcome_outbound.state,
+                    "interactive": welcome_outbound.to_simulator_wire(),
+                    "timestamp": time.time(),
+                }
+            ]
+            return self.get_simulator_state(clean)
+
+    def reset_all_simulator_state(self):
+        """Wipes all simulator in-memory state and simulator-scoped database records."""
+        with self._global_lock:
+            self._routers.clear()
+            self._threads.clear()
+            try:
+                with self.store._get_connection() as conn:
+                    conn.execute("DELETE FROM customer_orders WHERE order_id LIKE 'ORD-SIM-%'")
+                    conn.execute("DELETE FROM customer_vouchers WHERE order_id LIKE 'ORD-SIM-%'")
+            except Exception as e:
+                logger.warning(f"Could not purge simulator database records: {e}")
 
     def get_simulator_state(self, phone: str) -> dict[str, Any]:
         """Retrieves comprehensive simulator state for the given customer phone."""
@@ -217,46 +304,62 @@ class WhatsAppSimulatorService:
         text: str = "",
         selected_id: str | None = None,
     ) -> dict[str, Any]:
-        """Sends a customer message (text or interactive button/row click) into the router."""
+        """Sends a customer message (text or interactive button/row click) into the router under session lock."""
         clean = normalize_phone(phone)
-        router = self.get_router(clean)
+        phone_lock = self._get_phone_lock(clean)
+        with phone_lock:
+            router = self.get_router(clean)
 
-        # 1. Record Inbound Message
-        inbound_msg = CustomerInboundMessage.from_simulator(
-            phone=clean,
-            text=text,
-            selected_id=selected_id,
-        )
-        display_text = text or (f"Pilihan: {selected_id}" if selected_id else "")
-        if clean not in self._threads:
-            self._threads[clean] = []
+            # 1. Record Inbound Message
+            inbound_msg = CustomerInboundMessage.from_simulator(
+                phone=clean,
+                text=text,
+                selected_id=selected_id,
+            )
+            display_text = text or (f"Pilihan: {selected_id}" if selected_id else "")
+            if clean not in self._threads:
+                self._threads[clean] = []
 
-        self._threads[clean].append({
-            "id": inbound_msg.message_id,
-            "direction": "inbound",
-            "sender": f"Customer ({mask_phone(clean)})",
-            "body": display_text,
-            "selected_id": selected_id,
-            "timestamp": inbound_msg.timestamp,
-        })
+            self._threads[clean].append({
+                "id": inbound_msg.message_id,
+                "direction": "inbound",
+                "sender": f"Customer ({mask_phone(clean)})",
+                "body": display_text,
+                "selected_id": selected_id,
+                "timestamp": inbound_msg.timestamp,
+            })
 
-        # 2. Process via Router
-        outbound_msg = router.process_inbound(inbound_msg)
+            # 2. Process via Router with graceful failure recovery
+            try:
+                outbound_msg = router.process_inbound(inbound_msg)
+            except Exception as e:
+                logger.error(f"Router exception on phone {mask_phone(clean)}: {e}", exc_info=True)
+                outbound_msg = CustomerOutboundMessage(
+                    recipient_phone=clean,
+                    body_text=(
+                        "⚠️ *PESAN TIDAK DAPAT DIPROSES*\n\n"
+                        "Terjadi kesalahan teknis saat memproses pilihan Anda. "
+                        "Silakan pilih menu utama di bawah untuk melanjutkan."
+                    ),
+                    phase="ERROR_RECOVERY",
+                    state="MENU",
+                    interactive=router.get_menu_interactive(),
+                )
 
-        # 3. Record Outbound Message
-        self._threads[clean].append({
-            "id": f"msg-{uuid.uuid4().hex[:8]}",
-            "direction": "outbound",
-            "sender": "BiConnect Hotspot Bot",
-            "body": outbound_msg.body_text,
-            "phase": outbound_msg.phase,
-            "state": outbound_msg.state,
-            "interactive": outbound_msg.to_simulator_wire(),
-            "order_id": outbound_msg.order_id,
-            "timestamp": outbound_msg.timestamp,
-        })
+            # 3. Record Outbound Message
+            self._threads[clean].append({
+                "id": f"msg-{uuid.uuid4().hex[:8]}",
+                "direction": "outbound",
+                "sender": "BiConnect Hotspot Bot",
+                "body": outbound_msg.body_text,
+                "phase": outbound_msg.phase,
+                "state": outbound_msg.state,
+                "interactive": outbound_msg.to_simulator_wire(),
+                "order_id": outbound_msg.order_id,
+                "timestamp": outbound_msg.timestamp,
+            })
 
-        return self.get_simulator_state(clean)
+            return self.get_simulator_state(clean)
 
     def simulate_payment(
         self,
@@ -264,58 +367,60 @@ class WhatsAppSimulatorService:
         order_id: str | None = None,
         payment_method: str = "QRIS",
     ) -> dict[str, Any]:
-        """Simulates successful payment completion for the customer's staged order."""
+        """Simulates successful payment completion for the customer's staged order under session lock."""
         clean = normalize_phone(phone)
-        router = self.get_router(clean)
+        phone_lock = self._get_phone_lock(clean)
+        with phone_lock:
+            router = self.get_router(clean)
 
-        target_order = None
-        if order_id:
-            target_order = self.store.get_order(order_id)
-        elif router.current_order:
-            target_order = router.current_order
-        else:
-            orders = self.store.get_orders_for_customer(clean, limit=10)
-            for o in orders:
-                if o.order_status in (OrderStatus.WAITING_PAYMENT, OrderStatus.DRAFT, OrderStatus.CONFIRMED):
-                    target_order = o
-                    break
+            target_order = None
+            if order_id:
+                target_order = self.store.get_order(order_id)
+            elif router.current_order:
+                target_order = router.current_order
+            else:
+                orders = self.store.get_orders_for_customer(clean, limit=10)
+                for o in orders:
+                    if o.order_status in (OrderStatus.WAITING_PAYMENT, OrderStatus.DRAFT, OrderStatus.CONFIRMED):
+                        target_order = o
+                        break
 
-        if not target_order:
+            if not target_order:
+                return {
+                    "success": False,
+                    "error": "Tidak ada pesanan aktif atau menunggu pembayaran untuk disimulasikan pelunasannya.",
+                    "state": self.get_simulator_state(clean),
+                }
+
+            # Mark Order as PAID in Store
+            paid_order = target_order.with_status(OrderStatus.PAID, PaymentStatus.PAID)
+            self.store.save_order(paid_order)
+            router.current_order = paid_order
+
+            # Trigger router payment confirmation
+            reply_text, reply_phase, new_state = router.process(text="cek status bayar", selected_id="btn_check_payment")
+            router.state = "PAYMENT_CONFIRMED"
+
+            # Record bot delivery in thread
+            self._threads[clean].append({
+                "id": f"msg-{uuid.uuid4().hex[:8]}",
+                "direction": "outbound",
+                "sender": "BiConnect Hotspot Bot",
+                "body": reply_text,
+                "phase": reply_phase,
+                "state": router.state,
+                "interactive": router.get_payment_confirmed_interactive() if hasattr(router, "get_payment_confirmed_interactive") else None,
+                "order_id": target_order.order_id,
+                "timestamp": time.time(),
+            })
+
             return {
-                "success": False,
-                "error": "Tidak ada pesanan aktif atau menunggu pembayaran untuk disimulasikan pelunasannya.",
+                "success": True,
+                "order_id": target_order.order_id,
+                "package_code": target_order.package_code,
+                "amount_idr": target_order.price_idr,
+                "payment_status": "PAID",
+                "voucher": router.active_demo_voucher.code if router.active_demo_voucher else None,
+                "voucher_masked": mask_voucher_code(router.active_demo_voucher.code) if router.active_demo_voucher else None,
                 "state": self.get_simulator_state(clean),
             }
-
-        # Mark Order as PAID in Store
-        paid_order = target_order.with_status(OrderStatus.PAID, PaymentStatus.PAID)
-        self.store.save_order(paid_order)
-        router.current_order = paid_order
-
-        # Trigger router payment confirmation
-        reply_text, reply_phase, new_state = router.process(text="cek status bayar", selected_id="btn_check_payment")
-        router.state = "PAYMENT_CONFIRMED"
-
-        # Record bot delivery in thread
-        self._threads[clean].append({
-            "id": f"msg-{uuid.uuid4().hex[:8]}",
-            "direction": "outbound",
-            "sender": "BiConnect Hotspot Bot",
-            "body": reply_text,
-            "phase": reply_phase,
-            "state": router.state,
-            "interactive": router.get_payment_confirmed_interactive() if hasattr(router, "get_payment_confirmed_interactive") else None,
-            "order_id": target_order.order_id,
-            "timestamp": time.time(),
-        })
-
-        return {
-            "success": True,
-            "order_id": target_order.order_id,
-            "package_code": target_order.package_code,
-            "amount_idr": target_order.price_idr,
-            "payment_status": "PAID",
-            "voucher": router.active_demo_voucher.code if router.active_demo_voucher else None,
-            "voucher_masked": mask_voucher_code(router.active_demo_voucher.code) if router.active_demo_voucher else None,
-            "state": self.get_simulator_state(clean),
-        }

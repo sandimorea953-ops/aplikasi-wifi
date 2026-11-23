@@ -115,6 +115,7 @@ class Settings(BaseSettings):
     admin_password_hash: SecretStr | None = None
     admin_data_mode: Literal["operational", "demo"] = "operational"
     admin_allowed_origins: list[str] = Field(default_factory=list)
+    admin_simulator_enabled: bool = False
     midtrans_enabled: bool = False
     midtrans_mode: Literal["sandbox"] = "sandbox"
     midtrans_server_key: SecretStr | None = None

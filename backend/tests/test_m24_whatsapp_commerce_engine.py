@@ -33,11 +33,16 @@ from app.domain.whatsapp_contract import (
 )
 from app.main import app
 from app.services.customer_router import CustomerSessionRouter
-from app.services.whatsapp_simulator_service import WhatsAppSimulatorService
+from app.services.whatsapp_simulator_service import (
+    WhatsAppSimulatorService,
+    SecurityViolationError,
+    is_synthetic_phone,
+)
 
 
 class M24WhatsAppCommerceEngineTests(unittest.TestCase):
     def setUp(self):
+        WhatsAppSimulatorService.reset_instance()
         self.temp_dir = tempfile.mkdtemp()
         self.db_path = Path(self.temp_dir) / "test_m24_vault.sqlite"
         self.old_db = os.environ.get("BICONNECT_VAULT_DB_PATH")
@@ -66,6 +71,7 @@ class M24WhatsAppCommerceEngineTests(unittest.TestCase):
         self.auth = (self.admin_user, self.admin_pass)
 
     def tearDown(self):
+        WhatsAppSimulatorService.reset_instance()
         app.state.settings.admin_password_hash = self.orig_hash
         app.state.settings.admin_username = self.orig_user
         app.state.settings.admin_enabled = self.orig_enabled
@@ -320,6 +326,147 @@ class M24WhatsAppCommerceEngineTests(unittest.TestCase):
         self.assertEqual(res.status_code, 200)
         data = res.json()
         self.assertEqual(data["router_state"], "MENU")
+
+    # -------------------------------------------------------------------------
+    # 6. M24.1 SECURITY HARDENING & DATA ISOLATION DRILLS
+    # -------------------------------------------------------------------------
+    def test_simulator_security_fail_closed_on_production_vault(self):
+        """Phase 2: Verify simulator strictly refuses to attach to production customer_vault.sqlite."""
+        WhatsAppSimulatorService.reset_instance()
+        class MockProductionStore:
+            db_path = Path("/var/lib/biconnect/customer_vault.sqlite")
+
+        with self.assertRaises(SecurityViolationError):
+            WhatsAppSimulatorService(store=MockProductionStore())
+
+    def test_simulator_database_isolation(self):
+        """Phase 2: Verify simulator orders are strictly ORD-SIM- and isolated."""
+        phone = "62895618314660"
+        self.sim.reset_session(phone)
+        self.sim.send_message(phone, selected_id="pkg_bot_1hari_5gb")
+
+        state = self.sim.get_simulator_state(phone)
+        order = state["current_order"]
+        self.assertIsNotNone(order)
+        self.assertTrue(order["order_id"].startswith("ORD-SIM-"), f"Expected ORD-SIM- prefix, got {order['order_id']}")
+
+        # Ensure order exists in simulator store
+        db_order = self.store.get_order(order["order_id"])
+        self.assertIsNotNone(db_order)
+
+        # Complete payment
+        pay_res = self.sim.simulate_payment(phone)
+        self.assertTrue(pay_res["success"])
+        self.assertIsNotNone(pay_res["voucher"])
+        self.assertTrue(pay_res["voucher"].startswith("VC-"))
+
+    def test_admin_api_production_disabled_by_default(self):
+        """Phase 3: Verify /admin/simulator/* routes return 403 in production by default."""
+        app.state.settings.environment = "production"
+        app.state.settings.admin_simulator_enabled = False
+
+        res = self.client.get(
+            "/admin/simulator/state?phone=62895618314660",
+            auth=self.auth,
+        )
+        self.assertEqual(res.status_code, 403)
+        self.assertIn("disabled in production", res.json()["detail"])
+
+        # Enable explicitly
+        app.state.settings.admin_simulator_enabled = True
+        res2 = self.client.get(
+            "/admin/simulator/state?phone=62895618314660",
+            auth=self.auth,
+        )
+        self.assertEqual(res2.status_code, 200)
+
+    def test_admin_api_payload_validation(self):
+        """Phase 3: Verify payload schema validation rejects invalid phone numbers."""
+        # Invalid phone format
+        res = self.client.post(
+            "/admin/simulator/message",
+            json={"phone": "invalid_phone_123", "text": "halo"},
+            auth=self.auth,
+        )
+        self.assertEqual(res.status_code, 422)
+
+        # Invalid phone length
+        res2 = self.client.post(
+            "/admin/simulator/reset",
+            json={"phone": "628"},
+            auth=self.auth,
+        )
+        self.assertEqual(res2.status_code, 422)
+
+    def test_rapid_successive_messages_and_concurrency(self):
+        """Phase 4: Test thread-safe concurrent message execution for simulator."""
+        import concurrent.futures
+        phone = "62895618314660"
+        self.sim.reset_session(phone)
+
+        def send_task(msg_text):
+            return self.sim.send_message(phone, text=msg_text)
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as executor:
+            futures = [executor.submit(send_task, f"Message {i}") for i in range(5)]
+            results = [f.result() for f in futures]
+
+        self.assertEqual(len(results), 5)
+        final_state = self.sim.get_simulator_state(phone)
+        self.assertGreaterEqual(len(final_state["thread"]), 6)
+
+    def test_malformed_interactive_button_and_list_payloads(self):
+        """Phase 4: Test handling of unknown/malformed selected_id."""
+        phone = "62895618314660"
+        self.sim.reset_session(phone)
+
+        # Send malformed selection
+        state = self.sim.send_message(phone, selected_id="unknown_gibberish_button_id_12345")
+        self.assertEqual(state["router_state"], "MENU")
+        last_msg = state["thread"][-1]
+        self.assertTrue("Perintah belum dikenali" in last_msg["body"] or "Menu" in last_msg["body"])
+
+    def test_expired_or_cancelled_draft_order_recovery(self):
+        """Phase 4: Verify customer recovers cleanly after cancelled draft order."""
+        phone = "62895618314660"
+        self.sim.reset_session(phone)
+
+        # Create first draft
+        self.sim.send_message(phone, selected_id="pkg_bot_1hari_5gb")
+        st1 = self.sim.get_simulator_state(phone)
+        order1_id = st1["current_order"]["order_id"]
+
+        # Cancel or create new selection
+        self.sim.send_message(phone, selected_id="pkg_bot_7hari_30gb")
+        st2 = self.sim.get_simulator_state(phone)
+        order2_id = st2["current_order"]["order_id"]
+
+        self.assertNotEqual(order1_id, order2_id)
+        # Previous order in store should be cancelled
+        old_order = self.store.get_order(order1_id)
+        self.assertEqual(old_order.order_status, OrderStatus.CANCELLED)
+
+    def test_simulator_reset_while_conversation_active(self):
+        """Phase 4: Resetting during active order checkout resets cleanly."""
+        phone = "62895618314660"
+        self.sim.reset_session(phone)
+        self.sim.send_message(phone, selected_id="pkg_bot_30hari_100gb")
+
+        active_st = self.sim.get_simulator_state(phone)
+        self.assertIsNotNone(active_st["current_order"])
+
+        # Reset session
+        reset_st = self.sim.reset_session(phone)
+        self.assertEqual(reset_st["router_state"], "MENU")
+        self.assertIsNone(reset_st["current_order"])
+
+    def test_synthetic_phone_validation(self):
+        """Verify synthetic phone validator."""
+        self.assertTrue(is_synthetic_phone("62895618314660"))
+        self.assertTrue(is_synthetic_phone("0895618314660"))
+        self.assertTrue(is_synthetic_phone("6281234567890"))
+        self.assertFalse(is_synthetic_phone("12345"))
+        self.assertFalse(is_synthetic_phone("08111222333444"))
 
 
 if __name__ == "__main__":

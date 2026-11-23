@@ -382,7 +382,9 @@ class CustomerSessionRouter:
         self.last_selected_pkg = pkg
         self.active_demo_voucher = None  # CRITICAL FIX: NEVER reuse old voucher!
         # Select order prefix based on payment gateway environment
-        if getattr(self.settings, "doku_mode", None) == "sandbox":
+        if self.allow_simulated_payment:
+            oid = f"ORD-SIM-{datetime.now(timezone.utc).strftime('%Y%m%d')}-{uuid.uuid4().hex[:6].upper()}"
+        elif getattr(self.settings, "doku_mode", None) == "sandbox":
             oid = f"ORD-SBX-{datetime.now(timezone.utc).strftime('%Y%m%d')}-{uuid.uuid4().hex[:6].upper()}"
         elif getattr(self.settings, "doku_mode", None) == "production":
             oid = f"ORD-PRD-{datetime.now(timezone.utc).strftime('%Y%m%d')}-{uuid.uuid4().hex[:6].upper()}"
