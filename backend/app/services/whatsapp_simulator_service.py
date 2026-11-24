@@ -535,6 +535,9 @@ class WhatsAppSimulatorService:
                     if o.order_status in (OrderStatus.WAITING_PAYMENT, OrderStatus.DRAFT, OrderStatus.CONFIRMED):
                         target_order = o
                         break
+                    elif o.order_status in (OrderStatus.PAID, OrderStatus.FULFILLED):
+                        target_order = o
+                        break
 
             if not target_order:
                 return {
@@ -543,14 +546,44 @@ class WhatsAppSimulatorService:
                     "state": self.get_simulator_state(clean),
                 }
 
+            # Check if order is already paid/fulfilled (Idempotent duplicate callback support)
+            if target_order.payment_status == PaymentStatus.PAID or target_order.order_status in (OrderStatus.PAID, OrderStatus.FULFILLED):
+                existing_v = self.store.get_voucher_by_order_id(target_order.order_id) or router.active_demo_voucher
+                v_code = existing_v.code if existing_v else None
+                return {
+                    "success": True,
+                    "order_id": target_order.order_id,
+                    "package_code": target_order.package_code,
+                    "amount_idr": target_order.price_idr,
+                    "payment_status": "PAID",
+                    "voucher": v_code,
+                    "voucher_masked": mask_voucher_code(v_code) if v_code else None,
+                    "state": self.get_simulator_state(clean),
+                }
+
             # Mark Order as PAID in Store
             paid_order = target_order.with_status(OrderStatus.PAID, PaymentStatus.PAID)
             self.store.save_order(paid_order)
             router.current_order = paid_order
 
+            # Advance router to WAITING_PAYMENT if not already there so payment check triggers fulfillment
+            if router.state not in ("WAITING_PAYMENT", "PAYMENT_CONFIRMED"):
+                router.state = "WAITING_PAYMENT"
+
             # Trigger router payment confirmation via simulated payment action
             reply_text, reply_phase, new_state = router.process(text="simulasi", selected_id="btn_simulate_pay")
             router.state = "PAYMENT_CONFIRMED"
+
+            # Reload updated order and voucher from store/router
+            reloaded_order = self.store.get_order(target_order.order_id)
+            if reloaded_order:
+                router.current_order = reloaded_order
+
+            voucher_obj = self.store.get_voucher_by_order_id(target_order.order_id) or router.active_demo_voucher
+            voucher_code = voucher_obj.code if voucher_obj else None
+            voucher_masked = mask_voucher_code(voucher_code) if voucher_code else None
+            if voucher_obj and not router.active_demo_voucher:
+                router.active_demo_voucher = voucher_obj
 
             # Record bot delivery in thread
             self._threads[clean].append({
@@ -571,7 +604,7 @@ class WhatsAppSimulatorService:
                 "package_code": target_order.package_code,
                 "amount_idr": target_order.price_idr,
                 "payment_status": "PAID",
-                "voucher": router.active_demo_voucher.code if router.active_demo_voucher else None,
-                "voucher_masked": mask_voucher_code(router.active_demo_voucher.code) if router.active_demo_voucher else None,
+                "voucher": voucher_code,
+                "voucher_masked": voucher_masked,
                 "state": self.get_simulator_state(clean),
             }
