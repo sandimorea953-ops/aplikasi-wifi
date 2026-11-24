@@ -6,7 +6,7 @@
 **Date:** 2026-11-24  
 **Author:** Principal Software Architect, WhatsApp Platform Lead & SRE  
 **Status:** `META_WABA_RECOVERY_READY_FOR_VALIDATION`  
-**Target Release:** Consolidated Candidate `v2026.11.24-m26-20261124T053404Z-047e40bac5`  
+**Target Release:** Consolidated Candidate `v2026.11.24-m26-20261124T055101Z-047e40bac5`  
 **Production VPS:** `139.190.99.196` (Baseline Release M21.1 / Commit `8b91e02`)  
 
 ---

@@ -68,7 +68,7 @@ This matrix evaluates every functional and non-functional requirement across BiC
 | **Database** | SQLite WAL mode | `DEPLOYED_MOCK` | Integrity OK, persistent in `/var/lib/biconnect/customer_vault.sqlite`. 39 AVAILABLE, 1 QUARANTINED vouchers intact. |
 | **Backup** | Automated SQLite backup | `DEPLOYED_MOCK` | `backup_sqlite.sh` & `verify_restore_sqlite.sh`. Verified pre-deploy backup `customer_vault_backup_m21_1_20261123T035918Z.sqlite`. |
 | **Active Deployed Release** | M21.1 Bundle (169 files) | `DEPLOYED_AND_VERIFIED` | SHA-256: `dafcb9c172725c15bfa6d470445df6f50c12ea8f2cf7cb9787571063434e4a6e`. Active on VPS (0 manifest drift). |
-| **Candidate Release** | M26 Consolidated Bundle (170 files) | `READY_FOR_DEPLOYMENT` | `v2026.11.24-m26-20261124T053404Z-047e40bac5` (SHA-256: `fe90ccac549074440232de3d82ea63585327fd5f2ea08f4509ff634f258f57d0`). Built & smoke verified. Deployment pending authorization. |
+| **Candidate Release** | M26 Consolidated Bundle (170 files) | `READY_FOR_DEPLOYMENT` | `v2026.11.24-m26-20261124T055101Z-047e40bac5` (SHA-256: `5848f0a36e7b5b4ce57749194986d1ce8c5fde0d5c56d6863ad62fdb867d0c9b`). Built & smoke verified. Deployment pending authorization. |
 | **Rollback Target** | M17.1 Bundle (166 files) | `DEPLOYED_MOCK` | Verified rollback target linked to `/opt/biconnect/previous`. |
 
 ---

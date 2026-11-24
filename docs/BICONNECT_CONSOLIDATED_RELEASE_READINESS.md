@@ -5,10 +5,10 @@
 **Milestone:** M26 Master Final Execution  
 **Date:** 2026-11-24  
 **Status:** `RELEASE_READY_PENDING_DEPLOYMENT_APPROVAL`  
-**Source Commit:** `9331694e7a4cdc274f729b4be4644e17dc4d8dc1`  
-**Candidate Release Tag:** `v2026.11.24-m26-20261124T053404Z-047e40bac5`  
-**Archive File:** `v2026.11.24-m26-20261124T053404Z-047e40bac5.tar.gz`  
-**Archive SHA-256 Checksum:** `fe90ccac549074440232de3d82ea63585327fd5f2ea08f4509ff634f258f57d0`  
+**Source Commit:** `f6d922420900b1903b94d8f295214c0bfcffebd1`  
+**Candidate Release Tag:** `v2026.11.24-m26-20261124T055101Z-047e40bac5`  
+**Archive File:** `v2026.11.24-m26-20261124T055101Z-047e40bac5.tar.gz`  
+**Archive SHA-256 Checksum:** `5848f0a36e7b5b4ce57749194986d1ce8c5fde0d5c56d6863ad62fdb867d0c9b`  
 
 ---
 
@@ -24,11 +24,11 @@ The release candidate bundles all software components, database migrations, admi
 
 | Attribute | Authoritative Value |
 | :--- | :--- |
-| **Release Tag** | `v2026.11.24-m26-20261124T053404Z-047e40bac5` |
-| **Archive Relative Path** | `backend/test-output/releases/v2026.11.24-m26-20261124T053404Z-047e40bac5/v2026.11.24-m26-20261124T053404Z-047e40bac5.tar.gz` |
-| **Archive SHA-256** | `fe90ccac549074440232de3d82ea63585327fd5f2ea08f4509ff634f258f57d0` |
-| **Manifest Path** | `backend/test-output/releases/v2026.11.24-m26-20261124T053404Z-047e40bac5/MANIFEST.json` |
-| **Checksum File** | `backend/test-output/releases/v2026.11.24-m26-20261124T053404Z-047e40bac5/v2026.11.24-m26-20261124T053404Z-047e40bac5.tar.gz.sha256` |
+| **Release Tag** | `v2026.11.24-m26-20261124T055101Z-047e40bac5` |
+| **Archive Relative Path** | `backend/test-output/releases/v2026.11.24-m26-20261124T055101Z-047e40bac5/v2026.11.24-m26-20261124T055101Z-047e40bac5.tar.gz` |
+| **Archive SHA-256** | `5848f0a36e7b5b4ce57749194986d1ce8c5fde0d5c56d6863ad62fdb867d0c9b` |
+| **Manifest Path** | `backend/test-output/releases/v2026.11.24-m26-20261124T055101Z-047e40bac5/MANIFEST.json` |
+| **Checksum File** | `backend/test-output/releases/v2026.11.24-m26-20261124T055101Z-047e40bac5/v2026.11.24-m26-20261124T055101Z-047e40bac5.tar.gz.sha256` |
 | **Total Packaged Files** | 170 files |
 | **Archive Format** | POSIX `tar.gz` (deterministic `mtime=0`, LF line endings, mode `0755` for scripts, `0644` for files) |
 | **Admin Frontend Assets** | Locally built Vite production distribution (`admin-dashboard/dist/`) |

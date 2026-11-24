@@ -6,10 +6,10 @@
 **Date:** 2026-11-24  
 **Author:** Principal Software Architect, Security Engineer & QA Lead  
 **Status:** `BICONNECT_FINAL_ENGINEERING_VERIFIED`  
-**Git HEAD:** `9331694e7a4cdc274f729b4be4644e17dc4d8dc1` (working tree clean on tracked files)  
+**Git HEAD:** `f6d922420900b1903b94d8f295214c0bfcffebd1`  
 **Production Release Baseline:** M21.1 (`8b91e02`) on VPS `139.190.99.196` (Unchanged: 39 Available, 1 Quarantined `INV-388279CFE5E1`)  
-**Consolidated Release Candidate:** `v2026.11.24-m26-20261124T053404Z-047e40bac5`  
-**Archive SHA-256:** `fe90ccac549074440232de3d82ea63585327fd5f2ea08f4509ff634f258f57d0`  
+**Consolidated Release Candidate:** `v2026.11.24-m26-20261124T055101Z-047e40bac5`  
+**Archive SHA-256:** `5848f0a36e7b5b4ce57749194986d1ce8c5fde0d5c56d6863ad62fdb867d0c9b`  
 
 ---
 
