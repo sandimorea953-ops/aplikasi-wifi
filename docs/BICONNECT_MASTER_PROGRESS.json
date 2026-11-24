@@ -1,9 +1,9 @@
 {
   "project": "BiConnect",
   "master_directive": "AUTONOMOUS_FINAL_COMPLETION_MASTER_PROMPT_V3",
-  "current_status": "M27_2_FAILED_PILOT_ROOT_CAUSE_CONFIRMED — PRODUCTION_RESTORED",
-  "engineering_status": "Milestone M27.2 (Failed Live Pilot Forensics & Immediate Safe Restoration) verified. Executed authorized single-message live pilot (14:48:25 to 14:56:00 WIB). Tester handset sent 'Halo' at 14:53:33 WIB (Nginx HTTP 200). Worker prepared reply at 14:53:35 WIB and claimed outbox row 1. Dispatch failed locally with sqlite3.OperationalError (attempt to write a readonly database) in channel_registry.sender_lease() because /opt/biconnect/shared/.private/whatsapp-transports.sqlite was owned by root:root (0644) while worker ran as biconnect. Zero HTTP packets were dispatched to API.CO.ID; Meta Error 131031 not encountered. Immediate containment executed: emergency stop file reinstated, pilot disabled in SQLite, biconnect.env restored to MOCK, and services restarted. Real inventory strictly preserved at 39 AVAILABLE, 1 QUARANTINED. Delivered docs/M27_2_FAILED_LIVE_PILOT_FORENSICS.md.",
-  "updated_at": "2026-11-24T08:00:00Z",
+  "current_status": "M27_3_SQLITE_PERMISSION_REPAIR_VERIFIED — MAINTENANCE_COMPLETE",
+  "engineering_status": "Milestone M27.3 (Fix WhatsApp Transport SQLite Permission) verified. Created online backup /var/backups/biconnect/whatsapp-transports-backup-20261124T081100Z.sqlite (PRAGMA integrity_check: ok). Changed ownership of /opt/biconnect/shared/.private/whatsapp-transports.sqlite from root:root (0644) to biconnect:biconnect (0660). Verified sender lease acquisition and concurrent rejection under UID 999. Implemented regression prevention in deploy_release.sh and channel_registry.py. Restored safe runtime state (MOCK mode, emergency stop active, STOP_SALE=true, inventory 39 AVAILABLE, 1 QUARANTINED). Delivered docs/M27_3_SQLITE_PERMISSION_REPAIR.md.",
+  "updated_at": "2026-11-24T08:15:00Z",
   "active_production_release": "v2026.11.23-m21.1-20261123T033835Z-efa96e8f4f",
   "latest_built_release": "v2026.11.24-m26-20261124T055101Z-047e40bac5",
   "rollback_production_release": "v2026.11.22-m17.1-20261122T020310Z-ac4feeb9ec",
@@ -1476,7 +1476,7 @@
     },
     "WS46_M27_META_AND_API_CO_ID_WHATSAPP_RECOVERY": {
       "name": "BICONNECT M27 — Meta & API.CO.ID WhatsApp Recovery",
-      "status": "M27_2_FAILED_PILOT_ROOT_CAUSE_CONFIRMED — PRODUCTION_RESTORED",
+      "status": "M27_3_SQLITE_PERMISSION_REPAIR_VERIFIED — MAINTENANCE_COMPLETE",
       "tasks": {
         "WS46-T01": {
           "title": "Meta Status Verification & Disambiguation: Formalized distinction between Business Portfolio approval (REPORTED), WABA status (UNKNOWN), and phone connectivity (PENDING_VERIFICATION). Authored docs/M27_META_WABA_RECOVERY_STATUS.md",
@@ -1508,6 +1508,10 @@
         },
         "WS46-T08": {
           "title": "Failed Live Pilot Forensics & Safe Containment: Executed authorized single-message pilot, captured inbound webhook at 14:53:33 WIB, traced outbound failure to file permission on whatsapp-transports.sqlite (Category G: OUTBOX_WORKER_FAILED), and executed immediate containment back to MOCK mode with emergency stop active. Authored docs/M27_2_FAILED_LIVE_PILOT_FORENSICS.md",
+          "status": "COMPLETE"
+        },
+        "WS46-T09": {
+          "title": "WhatsApp Transport SQLite Permission Repair: Resolved readonly database blocker on /opt/biconnect/shared/.private/whatsapp-transports.sqlite (repaired to biconnect:biconnect 0660), verified sender lease acquisition and concurrent exclusion under UID 999, implemented regression prevention in deploy_release.sh and channel_registry.py, and restored safe MOCK runtime. Authored docs/M27_3_SQLITE_PERMISSION_REPAIR.md",
           "status": "COMPLETE"
         }
       }

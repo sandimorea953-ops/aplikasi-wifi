@@ -4,6 +4,7 @@ Not a multi-host deployment lock: production remains blocked pending shared stor
 """
 from contextlib import contextmanager
 import hashlib
+import os
 from pathlib import Path
 import sqlite3
 import time
@@ -27,6 +28,11 @@ def sender_lease(sender, path=REGISTRY, *, exclusive_host=False, provider='META_
     path.parent.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(path, timeout=3)
     try:
+        if path.exists():
+            try:
+                os.chmod(path, 0o660)
+            except OSError:
+                pass
         db.execute('CREATE TABLE IF NOT EXISTS sender_leases(sender TEXT PRIMARY KEY,provider TEXT NOT NULL,owner TEXT NOT NULL,expires REAL NOT NULL)')
         at = time.time()
         db.execute("INSERT INTO sender_leases VALUES(?,?,?,?) ON CONFLICT(sender) DO UPDATE SET provider=excluded.provider,owner=excluded.owner,expires=excluded.expires WHERE sender_leases.expires<=?", (digest, provider, owner, at + (120 if exclusive_host else 30), at))
