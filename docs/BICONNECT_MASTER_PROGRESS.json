@@ -1,9 +1,9 @@
 {
   "project": "BiConnect",
   "master_directive": "AUTONOMOUS_FINAL_COMPLETION_MASTER_PROMPT_V3",
-  "current_status": "BICONNECT_FINAL_ENGINEERING_VERIFIED — RELEASE_READY_PENDING_DEPLOYMENT_APPROVAL",
-  "engineering_status": "Master Final Execution (M25.1 -> M26) complete. Full test reconciliation: 1,320 discovered, 1,255 executed, 1,032 PASS, 223 skip (214 unconfigured PostgreSQL + 9 Linux symlink), 0 fail, 0 error. Phase 3 10-package lifecycle validation suite verified (6/6 PASS). Integrated browser Playwright E2E verified on Desktop and Mobile (3/3 PASS, 7 screenshots captured). Admin Dashboard frontend verified: 38/38 unit tests PASS, 0 TypeScript errors, clean production bundle. Consolidated release candidate packaged: v2026.11.24-m26-20261124T055101Z-047e40bac5 (SHA-256: 5848f0a36e7b5b4ce57749194986d1ce8c5fde0d5c56d6863ad62fdb867d0c9b, 170 files, smoke rehearsal verified). Meta WABA recovery protocol documented (operator-reported appeal approval on Nov 23, 2026). Controlled API.CO.ID live pilot plan staged for tester +62 895-6183-14660. Production VPS 139.190.99.196 strictly unchanged: Release M21.1 (8b91e02), 39 AVAILABLE, 1 QUARANTINED.",
-  "updated_at": "2026-11-24T05:55:00Z",
+  "current_status": "M27_META_WABA_READINESS_VERIFIED — LIVE_PILOT_APPROVAL_PENDING",
+  "engineering_status": "Milestone M27 (Meta & API.CO.ID WhatsApp Recovery) verified. Meta status disambiguation formalized (Portfolio appeal approved vs WABA quality vs Phone registration). API.CO.ID adapter & webhook ingress audited across 120 specialized tests (100% PASS). Error 131031 classified as PENDING_LIVE_CONFIRMATION with circuit breaker and fail-closed stop file protection. Single-message live pilot plan and approval manifest staged for operator handset +62 895-6183-14660. Production VPS 139.190.99.196 strictly unchanged: baseline release M21.1 (8b91e02), 39 AVAILABLE, 1 QUARANTINED.",
+  "updated_at": "2026-11-24T07:10:00Z",
   "active_production_release": "v2026.11.23-m21.1-20261123T033835Z-efa96e8f4f",
   "latest_built_release": "v2026.11.24-m26-20261124T055101Z-047e40bac5",
   "rollback_production_release": "v2026.11.22-m17.1-20261122T020310Z-ac4feeb9ec",
@@ -1470,6 +1470,32 @@
         },
         "WS45-T10": {
           "title": "Controlled Live Pilot Plan: Authored docs/BICONNECT_API_CO_ID_LIVE_PILOT_PLAN.md for authorized operator tester handset (+62 895-6183-14660) with 5-message budget, circuit breaker, and zero inventory mutation",
+          "status": "COMPLETE"
+        }
+      }
+    },
+    "WS46_M27_META_AND_API_CO_ID_WHATSAPP_RECOVERY": {
+      "name": "BICONNECT M27 — Meta & API.CO.ID WhatsApp Recovery",
+      "status": "M27_META_WABA_READINESS_VERIFIED — LIVE_PILOT_APPROVAL_PENDING",
+      "tasks": {
+        "WS46-T01": {
+          "title": "Meta Status Verification & Disambiguation: Formalized distinction between Business Portfolio approval (REPORTED), WABA status (UNKNOWN), and phone connectivity (PENDING_VERIFICATION). Authored docs/M27_META_WABA_RECOVERY_STATUS.md",
+          "status": "COMPLETE"
+        },
+        "WS46-T02": {
+          "title": "API.CO.ID Adapter & Contract Audit: Audited credentials security, payload contracts, interactive message schema, and error boundaries across 113 specialized tests. Authored docs/M27_API_CO_ID_CONNECTION_AUDIT.md",
+          "status": "COMPLETE"
+        },
+        "WS46-T03": {
+          "title": "Webhook Acceptance Suite & Synthetic Replay: Authored backend/tests/test_m27_meta_waba_recovery.py (7/7 PASS) covering HMAC-SHA256, WAMID dedup, echo suppression, and STOP_SALE fail-closed safety. Authored docs/M27_WHATSAPP_WEBHOOK_ACCEPTANCE.md",
+          "status": "COMPLETE"
+        },
+        "WS46-T04": {
+          "title": "Error 131031 Diagnostic & Circuit Breakers: Analyzed error history, determined phone-level restriction boundary, and classified as PENDING_LIVE_CONFIRMATION with circuit breaker integration",
+          "status": "COMPLETE"
+        },
+        "WS46-T05": {
+          "title": "Single-Message Live Pilot Preparation & Approval Manifest: Staged zero-outbound preflight checklist, cost assessment, and rollback procedures. Authored docs/M27_LIVE_MESSAGE_PILOT_APPROVAL.md",
           "status": "COMPLETE"
         }
       }
