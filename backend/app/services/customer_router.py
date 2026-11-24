@@ -244,6 +244,7 @@ class CustomerSessionRouter:
         settings: Any | None = None,
         packages: tuple[InternetPackage, ...] | None = None,
         telemetry_service: Any | None = None,
+        auto_unbind_simulated: bool = False,
     ):
         if packages is not None:
             self.packages = packages
@@ -258,6 +259,7 @@ class CustomerSessionRouter:
         self.store = store or get_customer_store()
         self.settings = settings or get_settings()
         self.telemetry_service = telemetry_service
+        self.auto_unbind_simulated = bool(auto_unbind_simulated)
 
         # Strict Security Boundary (P0): In production, simulated payment bypass is FORCIBLY disabled.
         env = os.getenv("BICONNECT_ENVIRONMENT", "").lower() or os.getenv("ENVIRONMENT", "").lower()
@@ -269,7 +271,10 @@ class CustomerSessionRouter:
         elif allow_simulated_payment is not None:
             self.allow_simulated_payment = bool(allow_simulated_payment)
         else:
-            self.allow_simulated_payment = True if is_test else False
+            if bool(getattr(self.settings, "stop_sale_enabled", False)):
+                self.allow_simulated_payment = False
+            else:
+                self.allow_simulated_payment = True if is_test else False
         self.outbound_sent = 0
         self.state = "MENU"
         self.last_selected_pkg: InternetPackage | None = None  # Explicit selection only; NO silent fallback!
@@ -777,6 +782,29 @@ class CustomerSessionRouter:
         dur_str = f"{voucher.duration_minutes // 1440} Hari" if voucher.duration_minutes >= 1440 else f"{voucher.duration_minutes // 60} Jam"
         price_str = f"Rp{order.price_idr:,}".replace(",", ".")
 
+        if fulfill_res.get("queued") or (voucher and voucher.status == "QUEUED"):
+            queue_id = fulfill_res.get("queue_id") or "RNW-QUEUED"
+            active_list = self.store.get_active_vouchers_for_customer(self.recipient)
+            active_code = mask_voucher_code(active_list[0].code) if active_list else "-"
+            body = (
+                "⏳ *PEMBAYARAN BERHASIL — PAKET PERPANJANGAN DIANTREKAN*\n\n"
+                f"• Order ID: *`{order.order_id}`*\n"
+                f"• ID Antrean: *`{queue_id}`*\n"
+                f"• Kode Voucher: *`{voucher.code}`*\n"
+                f"• Paket: *{quota_gb} GB / {dur_str}*\n"
+                f"• Status: *DIANTREKAN (OTOMATIS)*\n"
+                f"• Voucher Utama Saat Ini: *`{active_code}`*\n\n"
+                "ℹ️ *Kebijakan Perpanjangan Otomatis*:\n"
+                "Karena voucher utama Anda masih aktif, paket perpanjangan ini diamankan dalam antrean dan kuotanya TIDAK berkurang.\n"
+                "Paket ini akan *otomatis aktif* tepat saat voucher utama habis atau masa aktifnya berakhir tanpa perlu login ulang."
+            )
+            buttons = [
+                ("btn_quota", "Cek Kuota"),
+                ("btn_voucher_list", "Daftar Voucher"),
+                ("btn_main_menu", "Menu Utama"),
+            ]
+            return buttons_message(body=body, buttons=buttons)
+
         is_simulation = order.order_id.startswith("ORD-SIM") or (db_order and db_order.payment_status == PaymentStatus.SIMULATED_PAID) or self.allow_simulated_payment
         is_sandbox = (
             order.order_id.startswith("ORD-SBX")
@@ -844,24 +872,31 @@ class CustomerSessionRouter:
 
     def get_quota_interactive(self) -> dict:
         vouchers = self.store.get_active_vouchers_for_customer(self.recipient)
+        all_vouchers = self.store.get_all_vouchers_for_customer(self.recipient)
+        queued_renewals = self.store.get_queued_renewals(self.recipient)
         v = vouchers[0] if vouchers else self.active_demo_voucher
 
         if v:
             quota_gb = v.quota_mb // 1024
             sisa_gb = v.quota_remaining_mb / 1024
             queued_sec = self._format_queued_renewals_section(v.code)
+            dev_str = f"{len(v.bound_devices)}/{v.max_devices} HP"
+            if v.bound_devices:
+                dev_str += f" ({', '.join(mask_mac(m) for m in v.bound_devices)})"
+            act_time = v.created_at.strftime('%d-%m-%Y %H:%M WIB') if hasattr(v, "created_at") and v.created_at else "Sejak login pertama"
             body = (
                 "📊 *CEK KUOTA & MASA AKTIF VOUCHER*\n\n"
                 f"• Kode Voucher: *`{v.code}`*\n"
                 f"• Paket: *{quota_gb} GB* ({v.package_code})\n"
-                f"• Kuota Paket: *{quota_gb} GB*\n"
-                f"• Sisa Kuota: *{sisa_gb:.2f} GB*\n"
+                f"• Kuota Paket: *{quota_gb} GB* ({v.quota_mb:,} MB)\n"
+                f"• Sisa Kuota: *{sisa_gb:.2f} GB* ({v.quota_remaining_mb:,} MB)\n"
+                f"• Waktu Aktivasi: *{act_time}*\n"
                 f"• Masa Berlaku: *s/d {v.expires_at_iso}*\n"
-                f"• Status: *AKTIF*\n"
-                f"• Perangkat Terikat: *{len(v.bound_devices)}/{v.max_devices} HP*"
+                f"• Status: *{v.status}*\n"
+                f"• Perangkat Terikat: *{dev_str}*"
                 f"{queued_sec}\n\n"
                 "ℹ️ _Catatan: Durasi aktif mulai berjalan sejak login pertama di WiFi hotspot._"
-            )
+            ).replace(",", ".")
         else:
             body = (
                 "📊 *CEK KUOTA & MASA AKTIF*\n\n"
@@ -869,12 +904,254 @@ class CustomerSessionRouter:
                 "Silakan beli voucher internet hemat melalui menu katalog."
             )
 
+        if len(all_vouchers) > 1 or queued_renewals:
+            buttons = [
+                ("btn_voucher_list", "Daftar Voucher"),
+                ("btn_devices", "Kelola Perangkat"),
+                ("btn_main_menu", "Menu Utama"),
+            ]
+        else:
+            buttons = [
+                ("btn_buy_more", "Beli Lagi"),
+                ("btn_devices", "Kelola Perangkat"),
+                ("btn_main_menu", "Menu Utama"),
+            ]
+        return buttons_message(body=body, buttons=buttons)
+
+    def get_voucher_list_interactive(self) -> dict:
+        """P2: Lists all customer-owned vouchers with status breakdown."""
+        all_vouchers = self.store.get_all_vouchers_for_customer(self.recipient)
+        queued_renewals = self.store.get_queued_renewals(self.recipient)
+
+        if not all_vouchers and not queued_renewals and self.active_demo_voucher:
+            all_vouchers = [self.active_demo_voucher]
+
+        if not all_vouchers and not queued_renewals:
+            body = (
+                "📋 *DAFTAR VOUCHER BICONNECT*\n\n"
+                "Belum ada voucher yang terdaftar pada nomor akun WhatsApp Anda.\n"
+                "Silakan lakukan pembelian melalui menu katalog."
+            )
+            buttons = [
+                ("btn_catalog", "Beli Voucher"),
+                ("btn_main_menu", "Menu Utama"),
+            ]
+            return buttons_message(body=body, buttons=buttons)
+
+        lines = []
+        item_no = 1
+        for v in all_vouchers:
+            q_gb = v.quota_mb // 1024
+            sisa_gb = v.quota_remaining_mb / 1024
+            status_tag = "🟢 *[AKTIF]*" if v.status == "ACTIVE" else (
+                "🛑 *[KADALUWARSA]*" if v.status == "EXPIRED" else f"⚪ *[{v.status}]*"
+            )
+            v_code_str = mask_voucher_code(v.code)
+            lines.append(
+                f"{item_no}. {status_tag} *`{v_code_str}`*\n"
+                f"   • Paket: {q_gb} GB ({v.package_code}) · Sisa: {sisa_gb:.2f} GB\n"
+                f"   • Masa Berlaku: s/d {v.expires_at_iso} · Terikat: {len(v.bound_devices)}/{v.max_devices} HP"
+            )
+            item_no += 1
+
+        for q in queued_renewals:
+            lines.append(
+                f"{item_no}. ⏳ *[ANTREAN]* *`{mask_voucher_code(q.get('voucher_code', 'VC-***'))}`*\n"
+                f"   • Paket: {q.get('package_code', '-')} (Antrean ID: {q.get('queue_id', '-')})\n"
+                f"   • Status: Menunggu voucher aktif selesai (Otomatis Aktif)"
+            )
+            item_no += 1
+
+        body = (
+            "📋 *DAFTAR VOUCHER BICONNECT*\n\n"
+            f"Nomor Akun: *`{mask_phone(self.recipient)}`*\n\n"
+            + "\n\n".join(lines)
+            + "\n\nℹ️ _Ketik nomor urut voucher (contoh: *'1'*) atau kode voucher untuk melihat detail lengkap._"
+        )
         buttons = [
-            ("btn_buy_more", "Beli Lagi"),
-            ("btn_devices", "Kelola Perangkat"),
+            ("btn_quota", "Cek Kuota"),
+            ("btn_buy_more", "Beli Paket"),
             ("btn_main_menu", "Menu Utama"),
         ]
         return buttons_message(body=body, buttons=buttons)
+
+    def get_voucher_list_text(self) -> str:
+        all_vouchers = self.store.get_all_vouchers_for_customer(self.recipient)
+        queued_renewals = self.store.get_queued_renewals(self.recipient)
+
+        if not all_vouchers and not queued_renewals and self.active_demo_voucher:
+            all_vouchers = [self.active_demo_voucher]
+
+        if not all_vouchers and not queued_renewals:
+            return (
+                "📋 *DAFTAR VOUCHER BICONNECT*\n\n"
+                "Belum ada voucher yang terdaftar pada nomor akun WhatsApp Anda.\n"
+                "Balas *'1'* untuk membeli voucher baru."
+            )
+
+        lines = []
+        item_no = 1
+        for v in all_vouchers:
+            q_gb = v.quota_mb // 1024
+            sisa_gb = v.quota_remaining_mb / 1024
+            status_tag = "[AKTIF]" if v.status == "ACTIVE" else (
+                "[KADALUWARSA]" if v.status == "EXPIRED" else f"[{v.status}]"
+            )
+            lines.append(
+                f"{item_no}. {status_tag} {v.code} - {q_gb} GB ({v.package_code}) - Sisa: {sisa_gb:.2f} GB - s/d {v.expires_at_iso}"
+            )
+            item_no += 1
+
+        for q in queued_renewals:
+            lines.append(
+                f"{item_no}. [ANTREAN] {q.get('voucher_code', 'VC-***')} - Paket: {q.get('package_code', '-')} (Antrean: {q.get('queue_id', '-')})"
+            )
+            item_no += 1
+
+        return (
+            "📋 *DAFTAR VOUCHER BICONNECT*\n\n"
+            + "\n".join(lines)
+            + "\n\nBalas dengan nomor urut voucher (contoh: *'1'*) untuk melihat rincian.\n"
+            "Balas *'Menu'* untuk kembali ke menu utama."
+        )
+
+    def get_voucher_detail_interactive(self, voucher_code: str) -> dict:
+        clean_code = voucher_code.strip().upper()
+        v = self.store.get_voucher_by_code_and_phone(clean_code, self.recipient)
+        if not v and self.active_demo_voucher and self.active_demo_voucher.code == clean_code:
+            v = self.active_demo_voucher
+
+        if not v:
+            body = (
+                "❌ *VOUCHER TIDAK DITEMUKAN*\n\n"
+                f"Voucher `{clean_code}` tidak terdaftar pada nomor WhatsApp Anda.\n"
+                "Pastikan kode voucher benar atau pilih dari daftar voucher Anda."
+            )
+            buttons = [
+                ("btn_voucher_list", "Daftar Voucher"),
+                ("btn_main_menu", "Menu Utama"),
+            ]
+            return buttons_message(body=body, buttons=buttons)
+
+        quota_gb = v.quota_mb // 1024
+        sisa_gb = v.quota_remaining_mb / 1024
+        dur_label = f"{v.duration_minutes // 1440} Hari" if v.duration_minutes >= 1440 else f"{v.duration_minutes // 60} Jam"
+        status_label = "AKTIF" if v.status == "ACTIVE" else v.status
+        act_time = v.created_at.strftime('%d-%m-%Y %H:%M WIB') if hasattr(v, "created_at") and v.created_at else "Sejak login pertama"
+
+        dev_lines = []
+        if v.bound_devices:
+            for idx, mac in enumerate(v.bound_devices, 1):
+                dev_lines.append(f"  {idx}. `{mask_mac(mac)}` (Online · Terhubung)")
+        else:
+            dev_lines.append("  - Belum ada perangkat terhubung")
+        dev_text = "\n".join(dev_lines)
+
+        body = (
+            "🎫 *RINCIAN VOUCHER BICONNECT*\n\n"
+            f"• Kode Voucher: *`{v.code}`*\n"
+            f"• Password Hotspot: *`{v.hotspot_password or '123456'}`*\n"
+            f"• Paket: *{quota_gb} GB / {dur_label}* ({v.package_code})\n"
+            f"• Total Kuota: *{quota_gb} GB* ({v.quota_mb:,} MB)\n"
+            f"• Sisa Kuota: *{sisa_gb:.2f} GB* ({v.quota_remaining_mb:,} MB)\n"
+            f"• Waktu Aktivasi: *{act_time}*\n"
+            f"• Masa Berlaku: *s/d {v.expires_at_iso}*\n"
+            f"• Status: *{status_label}*\n"
+            f"• Kapasitas Slot: *{len(v.bound_devices)}/{v.max_devices} HP*\n\n"
+            f"Daftar Perangkat Terikat:\n{dev_text}\n\n"
+            "Hubungkan HP ke WiFi 'BiConnect Hotspot' dan login menggunakan kredensial di atas."
+        ).replace(",", ".")
+
+        buttons = [
+            ("btn_devices", "Kelola Perangkat"),
+            ("btn_voucher_list", "Daftar Voucher"),
+            ("btn_main_menu", "Menu Utama"),
+        ]
+        return buttons_message(body=body, buttons=buttons)
+
+    def get_voucher_detail_text(self, voucher_code: str) -> str:
+        clean_code = voucher_code.strip().upper()
+        v = self.store.get_voucher_by_code_and_phone(clean_code, self.recipient)
+        if not v and self.active_demo_voucher and self.active_demo_voucher.code == clean_code:
+            v = self.active_demo_voucher
+
+        if not v:
+            return (
+                "❌ *VOUCHER TIDAK DITEMUKAN*\n\n"
+                f"Voucher `{clean_code}` tidak terdaftar pada nomor WhatsApp Anda.\n"
+                "Balas *'Daftar'* untuk melihat voucher Anda atau *'Menu'* untuk kembali."
+            )
+
+        quota_gb = v.quota_mb // 1024
+        sisa_gb = v.quota_remaining_mb / 1024
+        dur_label = f"{v.duration_minutes // 1440} Hari" if v.duration_minutes >= 1440 else f"{v.duration_minutes // 60} Jam"
+        act_time = v.created_at.strftime('%d-%m-%Y %H:%M WIB') if hasattr(v, "created_at") and v.created_at else "Sejak login pertama"
+        status_label = "AKTIF" if v.status == "ACTIVE" else ("KADALUWARSA" if v.status == "EXPIRED" else ("ANTREAN" if v.status == "QUEUED" else v.status))
+        dev_count = f"{len(v.bound_devices)}/{v.max_devices} HP"
+
+        return (
+            "🎫 *RINCIAN VOUCHER BICONNECT*\n\n"
+            f"• Kode Voucher: *`{v.code}`*\n"
+            f"• Password Hotspot: *`{v.hotspot_password or '123456'}`*\n"
+            f"• Paket: *{quota_gb} GB / {dur_label}* ({v.package_code})\n"
+            f"• Sisa Kuota: *{sisa_gb:.2f} GB* / {quota_gb} GB\n"
+            f"• Waktu Aktivasi: *{act_time}*\n"
+            f"• Masa Berlaku: *s/d {v.expires_at_iso}*\n"
+            f"• Status: *{status_label}* ({v.status})\n"
+            f"• Perangkat Terikat: *{dev_count}*\n\n"
+            "Balas *'Daftar'* untuk kembali ke daftar voucher atau *'Menu'* untuk menu utama."
+        )
+
+    @staticmethod
+    def get_low_quota_reminder_text(voucher: VoucherSnapshot) -> str:
+        q_gb = voucher.quota_mb // 1024
+        sisa_gb = voucher.quota_remaining_mb / 1024
+        return (
+            "⚠️ *PERINGATAN: SISA KUOTA MENIPIS (<20%)*\n\n"
+            "Halo! Kuota internet BiConnect Hotspot Anda tersisa kurang dari 20%:\n\n"
+            f"• Kode Voucher: *`{mask_voucher_code(voucher.code)}`*\n"
+            f"• Paket: *{q_gb} GB* ({voucher.package_code})\n"
+            f"• Sisa Kuota: *{sisa_gb:.2f} GB* ({voucher.quota_remaining_mb:,} MB)\n"
+            f"• Masa Berlaku: *s/d {voucher.expires_at_iso}*\n\n"
+            "Agar internet tidak terputus, Anda dapat memperpanjang paket sekarang. "
+            "Paket baru akan otomatis diantrekan!\n\n"
+            "Balas *'Beli Lagi'* untuk perpanjang atau *'Menu'* untuk pilihan lainnya."
+        ).replace(",", ".")
+
+    @staticmethod
+    def get_expiring_soon_reminder_text(voucher: VoucherSnapshot) -> str:
+        q_gb = voucher.quota_mb // 1024
+        return (
+            "⏰ *PENGINGAT: MASA AKTIF AKAN BERAKHIR (<24 JAM)*\n\n"
+            "Halo! Masa aktif voucher BiConnect Hotspot Anda akan segera berakhir dalam 24 jam:\n\n"
+            f"• Kode Voucher: *`{mask_voucher_code(voucher.code)}`*\n"
+            f"• Paket: *{q_gb} GB* ({voucher.package_code})\n"
+            f"• Batas Waktu: *s/d {voucher.expires_at_iso}*\n\n"
+            "Perpanjang paket sekarang agar koneksi internet Anda tetap aktif tanpa henti.\n\n"
+            "Balas *'Beli Lagi'* untuk memperpanjang paket internet Anda."
+        )
+
+    @staticmethod
+    def get_expired_reminder_text(voucher: VoucherSnapshot) -> str:
+        return (
+            "🛑 *MASA AKTIF VOUCHER TELAH BERAKHIR (KADALUWARSA)*\n\n"
+            f"Voucher BiConnect Hotspot `{mask_voucher_code(voucher.code)}` telah melewati batas masa berlaku.\n\n"
+            "Terima kasih telah menggunakan layanan BiConnect. Anda dapat membeli paket baru kapan saja untuk menikmati akses internet cepat kembali.\n\n"
+            "Balas *'1'* atau *'Beli'* untuk melihat katalog paket internet hemat."
+        )
+
+    @staticmethod
+    def get_renewal_activated_text(record: dict[str, Any]) -> str:
+        return (
+            "🎉 *PAKET PERPANJANGAN ANDA TELAH AKTIF!*\n\n"
+            "Paket internet yang sebelumnya diantrekan kini telah resmi diaktifkan secara otomatis:\n\n"
+            f"• ID Antrean: *`{record.get('queue_id', '-')}`*\n"
+            f"• Kode Voucher: *`{record.get('voucher_code', '-')}`*\n"
+            f"• Paket: *{record.get('package_code', '-')}*\n"
+            f"• Masa Berlaku: *s/d {record.get('expires_at_iso', '-')}*\n\n"
+            "Koneksi internet Anda dapat langsung digunakan tanpa perlu login ulang.\n"
+            "Balas *'Cek Kuota'* untuk melihat sisa kuota Anda."
+        )
 
     def get_devices_interactive(self) -> dict:
         """P2: Unified Kelola Perangkat menu."""
@@ -1377,6 +1654,26 @@ class CustomerSessionRouter:
                 "Balas *'Bantuan'* untuk menghubungi customer service."
             )
 
+        if fulfill_res.get("queued") or (v and v.status == "QUEUED"):
+            queue_id = fulfill_res.get("queue_id") or "RNW-QUEUED"
+            quota_gb = v.quota_mb // 1024
+            dur_str = f"{v.duration_minutes // 1440} Hari" if v.duration_minutes >= 1440 else f"{v.duration_minutes // 60} Jam"
+            active_list = self.store.get_active_vouchers_for_customer(self.recipient)
+            active_code = mask_voucher_code(active_list[0].code) if active_list else "-"
+            return (
+                "⏳ *PEMBAYARAN BERHASIL — PAKET PERPANJANGAN DIANTREKAN*\n\n"
+                f"• Order ID: *`{order.order_id}`*\n"
+                f"• ID Antrean: *`{queue_id}`*\n"
+                f"• Kode Voucher: *`{v.code}`*\n"
+                f"• Paket Perpanjangan: *{quota_gb} GB / {dur_str}*\n"
+                f"• Status: *DIANTREKAN (OTOMATIS)*\n"
+                f"• Voucher Utama Saat Ini: *`{active_code}`*\n\n"
+                "ℹ️ *Kebijakan Perpanjangan Otomatis*:\n"
+                "Karena voucher utama Anda saat ini masih aktif, kuota paket perpanjangan ini diamankan dalam antrean dan TIDAK akan berkurang.\n"
+                "Paket ini akan *otomatis aktif* tepat saat kuota voucher utama habis atau masa aktifnya berakhir tanpa perlu login ulang.\n\n"
+                "Balas *'Cek Kuota'* untuk memantau status atau *'Menu'* untuk kembali."
+            )
+
         quota_gb = v.quota_mb // 1024
         dur_str = f"{v.duration_minutes // 1440} Hari" if v.duration_minutes >= 1440 else f"{v.duration_minutes // 60} Jam"
         is_simulation = order.order_id.startswith("ORD-SIM") or (db_order and db_order.payment_status == PaymentStatus.SIMULATED_PAID) or self.allow_simulated_payment
@@ -1421,6 +1718,9 @@ class CustomerSessionRouter:
                         sisa_gb = t.remaining_quota_mb / 1024
                 except Exception as e:
                     logger.debug("Telemetry enrichment skipped for voucher: %s", e)
+            dev_str = f"{len(v.bound_devices)}/{v.max_devices} HP"
+            if v.bound_devices:
+                dev_str += f" ({', '.join(mask_mac(m) for m in v.bound_devices)})"
             queued_sec = self._format_queued_renewals_section(v.code)
             return (
                 "📊 *CEK KUOTA & MASA AKTIF VOUCHER*\n\n"
@@ -1428,7 +1728,7 @@ class CustomerSessionRouter:
                 f"• Paket: *{quota_gb} GB* ({v.package_code})\n"
                 f"• Sisa Kuota: *{sisa_gb:.2f} GB* / {quota_gb} GB\n"
                 f"• Masa Berlaku: *s/d {v.expires_at_iso}*\n"
-                f"• Perangkat Terikat: *{len(v.bound_devices)}/{v.max_devices} HP*"
+                f"• Perangkat Terikat: *{dev_str}*"
                 f"{queued_sec}\n\n"
                 "Balas *'Menu'* untuk kembali ke menu utama."
             )
@@ -1821,6 +2121,12 @@ class CustomerSessionRouter:
                 self.state = "QUOTA"
                 self.last_interactive = self.get_quota_interactive()
                 return (self.get_quota_text(), "QUOTA_REPLY", self.state)
+
+            # Item 2b: Daftar Voucher (P2)
+            elif text in ("daftar voucher", "voucher saya", "list voucher", "semua voucher") or sel in ("btn_voucher_list", "menu_vouchers"):
+                self.state = "VOUCHER_LIST"
+                self.last_interactive = self.get_voucher_list_interactive()
+                return (self.get_voucher_list_text(), "VOUCHER_LIST_REPLY", self.state)
 
             # Direct unbind click or keyword
             elif text in ("unbind", "lepas mac") or sel in ("dev_unbind",):
@@ -2500,6 +2806,34 @@ class CustomerSessionRouter:
                         cfg = get_settings()
                         ruijie_enabled = getattr(cfg, "ruijie_voucher_unbind_enabled", False)
 
+                        target_v = self.store.get_voucher(vcode) or (
+                            self.active_demo_voucher if self.active_demo_voucher and self.active_demo_voucher.code == vcode else None
+                        )
+                        if target_v:
+                            if target_v.status == "EXPIRED":
+                                msg = (
+                                    "🛑 *VOUCHER SUDAH KADALUWARSA*\n\n"
+                                    f"Voucher `{mask_voucher_code(vcode)}` telah kadaluwarsa. "
+                                    "Perangkat tidak dapat dilepas dari voucher yang sudah mati. Silakan beli paket baru."
+                                )
+                                self.state = "DEVICES"
+                                self.pending_unbind_voucher = None
+                                self.pending_unbind_mac = None
+                                self.last_interactive = self.get_devices_interactive()
+                                return (msg, "UNBIND_EXPIRED_VOUCHER", self.state)
+
+                            if target_v.bound_devices and mac_to_unbind.upper().strip() not in [m.upper().strip() for m in target_v.bound_devices]:
+                                msg = (
+                                    "❌ *PERANGKAT TIDAK TERIKAT*\n\n"
+                                    f"Perangkat dengan MAC `{mask_mac(mac_to_unbind)}` tidak terdaftar pada voucher `{mask_voucher_code(vcode)}`.\n"
+                                    "Pelepasan perangkat dibatalkan demi keamanan."
+                                )
+                                self.state = "DEVICES"
+                                self.pending_unbind_voucher = None
+                                self.pending_unbind_mac = None
+                                self.last_interactive = self.get_devices_interactive()
+                                return (msg, "UNBIND_MAC_NOT_BOUND", self.state)
+
                         # Ticket is created in UNBIND_REQUESTED condition
                         # NEVER state UNBIND_SUCCESS upon ticket creation!
                         req_status = UnbindTicketStatus.UNBIND_REQUESTED
@@ -2530,6 +2864,25 @@ class CustomerSessionRouter:
                         self.pending_unbind_voucher = None
                         self.pending_unbind_mac = None
                         self.state = "DEVICES"
+
+                        if getattr(self, "auto_unbind_simulated", False):
+                            self.store.remove_bound_mac_from_voucher(vcode, mac_to_unbind)
+                            self.store.operator_verify_and_complete_unbind(
+                                req_id, "OP-SIMULATOR", verification_mode="AUTO"
+                            )
+                            if self.active_demo_voucher and self.active_demo_voucher.code == vcode:
+                                new_bound = [m for m in self.active_demo_voucher.bound_devices if m.upper() != mac_to_unbind.upper()]
+                                self.active_demo_voucher = replace(self.active_demo_voucher, bound_devices=new_bound)
+                            self.last_interactive = self.get_unbind_confirmed_interactive(
+                                req_id, vcode=vcode, mac=mac_to_unbind, is_mock=True, is_verified=True
+                            )
+                            return (
+                                self.get_unbind_confirmed_text(
+                                    req_id, vcode=vcode, mac=mac_to_unbind, is_mock=True, is_verified=True
+                                ),
+                                "UNBIND_CONFIRMED_REPLY",
+                                self.state,
+                            )
 
                         self.last_interactive = self.get_unbind_confirmed_interactive(req_id, vcode=vcode, mac=mac_to_unbind, is_mock=False, is_verified=False)
                         return (self.get_unbind_confirmed_text(req_id, vcode=vcode, mac=mac_to_unbind, is_mock=False, is_verified=False), "UNBIND_CONFIRMED_REPLY", self.state)
@@ -2579,6 +2932,11 @@ class CustomerSessionRouter:
                 self.last_interactive = self.get_quota_interactive()
                 return (self.get_quota_text(), "QUOTA_REPLY", self.state)
 
+            if text in ("daftar voucher", "voucher saya", "list voucher", "semua voucher", "daftar") or sel in ("btn_voucher_list", "menu_vouchers"):
+                self.state = "VOUCHER_LIST"
+                self.last_interactive = self.get_voucher_list_interactive()
+                return (self.get_voucher_list_text(), "VOUCHER_LIST_REPLY", self.state)
+
             if text in ("4", "riwayat", "history", "riwayat pembelian", "transaksi") or sel in ("menu_history", "btn_history"):
                 self.state = "HISTORY"
                 self.last_interactive = self.get_history_interactive()
@@ -2602,6 +2960,127 @@ class CustomerSessionRouter:
             self.state = "MENU"
             self.last_interactive = self.get_menu_interactive()
             return (self.get_menu_text(), "MENU_REPLY", self.state)
+
+        # ---------------------------------------------------------------------
+        # STATE: VOUCHER_LIST (P2 Multiple Voucher Management)
+        # ---------------------------------------------------------------------
+        elif self.state == "VOUCHER_LIST":
+            self.last_activity_time = time.time()
+            all_vouchers = self.store.get_all_vouchers_for_customer(self.recipient)
+            if not all_vouchers and self.active_demo_voucher:
+                all_vouchers = [self.active_demo_voucher]
+
+            if sel in ("btn_main_menu",) or text in ("menu", "menu utama", "batal", "kembali"):
+                self.state = "MENU"
+                self.last_interactive = self.get_menu_interactive()
+                return (self.get_menu_text(), "MENU_REPLY", self.state)
+
+            if sel in ("btn_quota",) or text in ("kuota", "cek kuota"):
+                self.state = "QUOTA"
+                self.last_interactive = self.get_quota_interactive()
+                return (self.get_quota_text(), "QUOTA_REPLY", self.state)
+
+            if sel in ("btn_buy_more", "btn_catalog") or text in ("beli", "katalog"):
+                self.state = "CATALOG"
+                self.last_interactive = self.get_packages_interactive()
+                return (self.get_packages_text(), "PACKAGES_REPLY", self.state)
+
+            # Check if user selected a voucher
+            selected_vcode = None
+            if sel and sel.startswith("sel_voucher_"):
+                v_target = sel.replace("sel_voucher_", "").strip().upper()
+                for v in all_vouchers:
+                    if v.code.upper().endswith(v_target) or v.code.upper() == v_target:
+                        selected_vcode = v.code
+                        break
+            elif text and text.strip().isdigit():
+                idx = int(text.strip()) - 1
+                if 0 <= idx < len(all_vouchers):
+                    selected_vcode = all_vouchers[idx].code
+            elif text and (text.strip().upper().startswith("VC-") or text.strip().upper().startswith("RJ-")):
+                candidate = text.strip().upper()
+                for v in all_vouchers:
+                    if v.code.upper() == candidate:
+                        selected_vcode = v.code
+                        break
+                if not selected_vcode:
+                    v_found = self.store.get_voucher_by_code_and_phone(candidate, self.recipient)
+                    if v_found:
+                        selected_vcode = v_found.code
+                    else:
+                        msg = (
+                            "❌ *VOUCHER TIDAK DITEMUKAN*\n\n"
+                            f"Voucher `{candidate}` tidak terdaftar pada nomor WhatsApp Anda.\n"
+                            "Balas *'Daftar'* untuk melihat voucher Anda atau *'Menu'* untuk kembali."
+                        )
+                        return (msg, "VOUCHER_NOT_FOUND_REPLY", self.state)
+
+            if selected_vcode:
+                v = self.store.get_voucher_by_code_and_phone(selected_vcode, self.recipient)
+                if not v and self.active_demo_voucher and self.active_demo_voucher.code == selected_vcode:
+                    v = self.active_demo_voucher
+                if v:
+                    self.state = "VOUCHER_DETAIL"
+                    self.pending_unbind_voucher = v.code
+                    self.last_interactive = self.get_voucher_detail_interactive(v.code)
+                    return (self.get_voucher_detail_text(v.code), "VOUCHER_DETAIL_REPLY", self.state)
+                else:
+                    msg = (
+                        "❌ *VOUCHER TIDAK DITEMUKAN*\n\n"
+                        f"Voucher `{selected_vcode}` tidak terdaftar pada nomor WhatsApp Anda.\n"
+                        "Balas *'Daftar'* untuk melihat voucher Anda."
+                    )
+                    return (msg, "VOUCHER_NOT_FOUND_REPLY", self.state)
+
+            hint_msg = (
+                "Silakan ketik nomor urut voucher (contoh: *'1'*) atau kode voucher untuk melihat detail lengkap.\n"
+                "Balas *'Menu'* untuk kembali ke menu utama."
+            )
+            return (hint_msg, "VOUCHER_LIST_HINT", self.state)
+
+        # ---------------------------------------------------------------------
+        # STATE: VOUCHER_DETAIL (Detail View of a Specific Voucher)
+        # ---------------------------------------------------------------------
+        elif self.state == "VOUCHER_DETAIL":
+            self.last_activity_time = time.time()
+            if sel in ("btn_voucher_list",) or text in ("daftar", "daftar voucher", "kembali", "list"):
+                self.state = "VOUCHER_LIST"
+                self.last_interactive = self.get_voucher_list_interactive()
+                return (self.get_voucher_list_text(), "VOUCHER_LIST_REPLY", self.state)
+
+            if sel in ("btn_main_menu",) or text in ("menu", "menu utama"):
+                self.state = "MENU"
+                self.last_interactive = self.get_menu_interactive()
+                return (self.get_menu_text(), "MENU_REPLY", self.state)
+
+            if sel in ("btn_devices",) or text in ("perangkat", "kelola perangkat", "lepas"):
+                self.state = "DEVICES"
+                self.last_interactive = self.get_devices_interactive()
+                return (self.get_devices_text(), "DEVICES_REPLY", self.state)
+
+            if sel in ("btn_buy_more",) or text in ("beli lagi", "perpanjang"):
+                self.state = "REPURCHASE"
+                self.last_interactive = self.get_repurchase_interactive()
+                return (self.get_repurchase_text(), "REPURCHASE_REPLY", self.state)
+
+            if text and (text.strip().upper().startswith("VC-") or text.strip().upper().startswith("RJ-")):
+                candidate = text.strip().upper()
+                v_found = self.store.get_voucher_by_code_and_phone(candidate, self.recipient)
+                if v_found:
+                    self.pending_unbind_voucher = v_found.code
+                    self.last_interactive = self.get_voucher_detail_interactive(v_found.code)
+                    return (self.get_voucher_detail_text(v_found.code), "VOUCHER_DETAIL_REPLY", self.state)
+                else:
+                    msg = (
+                        "❌ *VOUCHER TIDAK DITEMUKAN*\n\n"
+                        f"Voucher `{candidate}` tidak terdaftar pada nomor WhatsApp Anda.\n"
+                        "Balas *'Daftar'* untuk melihat voucher Anda atau *'Menu'* untuk kembali."
+                    )
+                    return (msg, "VOUCHER_NOT_FOUND_REPLY", self.state)
+
+            self.state = "VOUCHER_LIST"
+            self.last_interactive = self.get_voucher_list_interactive()
+            return (self.get_voucher_list_text(), "VOUCHER_LIST_REPLY", self.state)
 
         # ---------------------------------------------------------------------
         # DEFAULT FALLBACK

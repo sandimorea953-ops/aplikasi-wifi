@@ -4,7 +4,7 @@ Provides an isolated developer & operator simulation environment that directly
 invokes the real CustomerSessionRouter and commerce domain logic without sending
 external network requests to WhatsApp or Ruijie Cloud.
 """
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import datetime, timezone
 import logging
 import os
@@ -141,6 +141,7 @@ class WhatsAppSimulatorService:
                 store=self.store,
                 allow_simulated_payment=True,
                 packages=BOT_PACKAGES,
+                auto_unbind_simulated=True,
             )
             self._routers[clean] = router
             # Seed initial greeting if thread is empty
@@ -283,6 +284,43 @@ class WhatsAppSimulatorService:
                 "auth_profile_id": p.auth_profile_id,
             })
 
+        # Customer vouchers list
+        vouchers_list = []
+        all_cust_vouchers = self.store.get_all_vouchers_for_customer(clean)
+        for v in all_cust_vouchers:
+            vouchers_list.append({
+                "code": v.code,
+                "code_masked": mask_voucher_code(v.code),
+                "package_code": v.package_code,
+                "quota_mb": v.quota_mb,
+                "quota_remaining_mb": v.quota_remaining_mb,
+                "duration_minutes": v.duration_minutes,
+                "expires_at_iso": v.expires_at_iso,
+                "status": v.status,
+                "max_devices": v.max_devices,
+                "bound_devices": [mask_mac(m) for m in v.bound_devices],
+                "created_at": v.created_at.isoformat() if hasattr(v, "created_at") and v.created_at else None,
+            })
+
+        # Queued renewals
+        queued_renewals = self.store.get_queued_renewals(clean)
+
+        # Unbind tickets
+        unbind_tickets = self.store.get_unbind_requests(clean)
+
+        # Devices list for currently active/viewed voucher
+        devices_list = []
+        target_v = router.active_demo_voucher or (all_cust_vouchers[0] if all_cust_vouchers else None)
+        if target_v and target_v.bound_devices:
+            for idx, mac in enumerate(target_v.bound_devices, 1):
+                devices_list.append({
+                    "index": idx,
+                    "mac_raw": mac,
+                    "mac_masked": mask_mac(mac),
+                    "status": "Online",
+                    "voucher_code": target_v.code,
+                })
+
         return {
             "customer": {
                 "phone": clean,
@@ -292,10 +330,123 @@ class WhatsAppSimulatorService:
             "last_selected_package": router.last_selected_pkg.code if router.last_selected_pkg else None,
             "current_order": order_info,
             "active_voucher": voucher_info,
+            "customer_vouchers": vouchers_list,
+            "queued_renewals": queued_renewals,
+            "devices": devices_list,
+            "unbind_tickets": unbind_tickets,
             "thread": thread,
             "packages": packages_list,
             "standard_customers": STANDARD_SIMULATOR_CUSTOMERS,
             "timestamp": time.time(),
+        }
+
+    def simulate_reminder(self, phone: str, reminder_type: str) -> dict[str, Any]:
+        """Simulates sending a lifecycle reminder (LOW_QUOTA, EXPIRING_SOON, EXPIRED, RENEWAL_ACTIVATED)."""
+        clean = normalize_phone(phone)
+        router = self.get_router(clean)
+        all_vouchers = self.store.get_all_vouchers_for_customer(clean)
+        v = router.active_demo_voucher or (all_vouchers[0] if all_vouchers else None)
+
+        if not v and reminder_type.upper() != "RENEWAL_ACTIVATED":
+            v = VoucherSnapshot(
+                code="VC-DEMO-REMINDER",
+                package_code="1HARI_5GB",
+                quota_mb=5120,
+                quota_bytes=5368709120,
+                duration_minutes=1440,
+                duration_seconds=86400,
+                max_devices=1,
+                expires_at_iso="25-11-2026 10:00 WIB",
+                quota_remaining_mb=800,
+                bound_devices=["00:1A:2B:3C:D4:E5"],
+                status="ACTIVE",
+            )
+
+        if reminder_type.upper() == "LOW_QUOTA":
+            v_low = replace(v, quota_remaining_mb=int(v.quota_mb * 0.15))
+            reminder_text = router.get_low_quota_reminder_text(v_low)
+        elif reminder_type.upper() in ("EXPIRING_SOON", "EXPIRY"):
+            reminder_text = router.get_expiring_soon_reminder_text(v)
+        elif reminder_type.upper() == "EXPIRED":
+            v_exp = replace(v, status="EXPIRED")
+            reminder_text = router.get_expired_reminder_text(v_exp)
+        elif reminder_type.upper() == "RENEWAL_ACTIVATED":
+            rec = {
+                "queue_id": f"RNW-{uuid.uuid4().hex[:8].upper()}",
+                "voucher_code": getattr(v, "code", "VC-RNW-10GB"),
+                "package_code": getattr(v, "package_code", "7HARI_10GB"),
+                "expires_at_iso": "01-12-2026 12:00 WIB",
+            }
+            reminder_text = router.get_renewal_activated_text(rec)
+        else:
+            raise ValueError(f"Unknown reminder type: {reminder_type}. Supported: LOW_QUOTA, EXPIRING_SOON, EXPIRED, RENEWAL_ACTIVATED")
+
+        outbound_entry = {
+            "id": f"msg-{uuid.uuid4().hex[:8]}",
+            "direction": "outbound",
+            "sender": "BiConnect Hotspot Bot (Reminder)",
+            "body": reminder_text,
+            "phase": f"REMINDER_{reminder_type.upper()}",
+            "state": router.state,
+            "interactive": {
+                "type": "button",
+                "body": {"text": reminder_text},
+                "action": {
+                    "buttons": [
+                        {"type": "reply", "reply": {"id": "btn_buy_more", "title": "Beli Lagi"}},
+                        {"type": "reply", "reply": {"id": "btn_quota", "title": "Cek Kuota"}},
+                        {"type": "reply", "reply": {"id": "btn_main_menu", "title": "Menu Utama"}},
+                    ]
+                },
+            },
+            "timestamp": time.time(),
+        }
+        if clean not in self._threads:
+            self._threads[clean] = []
+        self._threads[clean].append(outbound_entry)
+
+        return {
+            "status": "REMINDER_SENT",
+            "phone": clean,
+            "reminder_type": reminder_type.upper(),
+            "body": reminder_text,
+            "state": self.get_simulator_state(clean),
+        }
+
+    def bind_synthetic_device(
+        self, phone: str, voucher_code: str, mac_address: str, device_name: str = "Device"
+    ) -> dict[str, Any]:
+        """Binds a synthetic device MAC address to a customer's voucher for testing unbind."""
+        clean = normalize_phone(phone)
+        clean_code = voucher_code.strip().upper()
+        clean_mac = mac_address.strip().upper()
+
+        v = self.store.get_voucher(clean_code)
+        if not v:
+            router = self.get_router(clean)
+            if router.active_demo_voucher and router.active_demo_voucher.code == clean_code:
+                v = router.active_demo_voucher
+
+        if not v:
+            raise ValueError(f"Voucher {clean_code} tidak ditemukan.")
+
+        bound = list(v.bound_devices)
+        if clean_mac not in bound:
+            bound.append(clean_mac)
+
+        v_updated = replace(v, bound_devices=bound)
+        self.store.save_voucher(v_updated, clean, getattr(v, "order_id", f"ORD-SYN-{clean_code}"))
+
+        router = self.get_router(clean)
+        if router.active_demo_voucher and router.active_demo_voucher.code == clean_code:
+            router.active_demo_voucher = v_updated
+
+        return {
+            "status": "DEVICE_BOUND",
+            "voucher_code": clean_code,
+            "mac_address": clean_mac,
+            "bound_devices": bound,
+            "count": len(bound),
         }
 
     def send_message(

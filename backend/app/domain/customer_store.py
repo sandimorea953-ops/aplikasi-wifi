@@ -932,20 +932,44 @@ class CustomerDataStore:
 
 
     def get_active_vouchers_for_customer(self, customer_phone: str) -> list[VoucherSnapshot]:
-
         clean = "".join(filter(str.isdigit, customer_phone))
-
         with self._get_connection() as conn:
-
             rows = conn.execute(
-
                 "SELECT * FROM customer_vouchers WHERE customer_phone = ? AND status = 'ACTIVE' ORDER BY created_at DESC",
-
                 (clean,)
-
             ).fetchall()
-
             return [self._row_to_voucher(r) for r in rows]
+
+    def get_all_vouchers_for_customer(self, customer_phone: str) -> list[VoucherSnapshot]:
+        clean = "".join(filter(str.isdigit, customer_phone))
+        with self._get_connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM customer_vouchers
+                WHERE customer_phone = ?
+                ORDER BY
+                    CASE
+                        WHEN status = 'ACTIVE' THEN 0
+                        WHEN status = 'QUEUED' THEN 1
+                        ELSE 2
+                    END,
+                    created_at DESC
+                """,
+                (clean,)
+            ).fetchall()
+            return [self._row_to_voucher(r) for r in rows]
+
+    def get_voucher_by_code_and_phone(self, voucher_code: str, customer_phone: str) -> VoucherSnapshot | None:
+        clean = "".join(filter(str.isdigit, customer_phone))
+        clean_code = voucher_code.strip().upper()
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM customer_vouchers WHERE code = ? AND customer_phone = ?",
+                (clean_code, clean)
+            ).fetchone()
+            if not row:
+                return None
+            return self._row_to_voucher(row)
 
 
 

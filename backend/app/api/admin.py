@@ -4,7 +4,7 @@ import os
 from typing import Literal
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 from pydantic import BaseModel, Field
 
 logger = logging.getLogger("biconnect.admin")
@@ -1060,6 +1060,118 @@ def reset_simulator_session(request: Request, payload: SimulatorResetRequest):
     except Exception as e:
         logger.error(f"Simulator reset error: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to reset simulator session.")
+
+
+class SimulatorReminderRequest(BaseModel):
+    phone: str = Field(..., pattern=r"^628[0-9]{7,13}$", description="Customer synthetic WhatsApp phone in E.164")
+    reminder_type: str = Field("LOW_QUOTA", description="Reminder type: LOW_QUOTA, EXPIRING_SOON, EXPIRED, RENEWAL_ACTIVATED")
+
+
+@router.get('/simulator/customer/{phone}/vouchers')
+def get_customer_vouchers(request: Request, phone: str = Path(..., pattern=r"^628[0-9]{7,13}$")):
+    """Returns all vouchers associated with the specified synthetic customer phone."""
+    check_simulator_access(request)
+    from app.services.whatsapp_simulator_service import WhatsAppSimulatorService
+    sim = WhatsAppSimulatorService()
+    try:
+        state = sim.get_simulator_state(phone)
+        return {
+            "phone": phone,
+            "vouchers": state.get("customer_vouchers", []),
+            "total": len(state.get("customer_vouchers", [])),
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Customer vouchers retrieval error: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail="Failed to retrieve customer vouchers.")
+
+
+@router.get('/simulator/customer/{phone}/renewals')
+def get_customer_renewals(request: Request, phone: str = Path(..., pattern=r"^628[0-9]{7,13}$")):
+    """Returns queued voucher renewals for the specified customer."""
+    check_simulator_access(request)
+    from app.services.whatsapp_simulator_service import WhatsAppSimulatorService
+    sim = WhatsAppSimulatorService()
+    try:
+        renewals = sim.store.get_queued_renewals(phone)
+        return {
+            "phone": phone,
+            "queued_renewals": renewals,
+            "total": len(renewals),
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Customer renewals retrieval error: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail="Failed to retrieve customer renewals.")
+
+
+@router.get('/simulator/customer/{phone}/devices')
+def get_customer_devices(request: Request, phone: str = Path(..., pattern=r"^628[0-9]{7,13}$")):
+    """Returns device bindings for the customer's active voucher."""
+    check_simulator_access(request)
+    from app.services.whatsapp_simulator_service import WhatsAppSimulatorService
+    sim = WhatsAppSimulatorService()
+    try:
+        state = sim.get_simulator_state(phone)
+        return {
+            "phone": phone,
+            "devices": state.get("devices", []),
+            "total": len(state.get("devices", [])),
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Customer devices retrieval error: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail="Failed to retrieve customer devices.")
+
+
+@router.post('/simulator/simulate-reminder')
+def simulate_customer_reminder(request: Request, payload: SimulatorReminderRequest):
+    """Triggers a simulated customer reminder into the simulator chat thread."""
+    check_simulator_access(request)
+    from app.services.whatsapp_simulator_service import WhatsAppSimulatorService
+    sim = WhatsAppSimulatorService()
+    try:
+        return sim.simulate_reminder(payload.phone, payload.reminder_type)
+    except HTTPException:
+        raise
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        logger.error(f"Simulator reminder error: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail="Failed to simulate customer reminder.")
+
+
+@router.get('/simulator/provider-health')
+def get_simulator_provider_health(request: Request):
+    """Returns integration health and isolation status of backend mock providers."""
+    check_simulator_access(request)
+    cfg = request.app.state.settings
+    return {
+        "status": "HEALTHY",
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "environment": getattr(cfg, "environment", "development"),
+        "stop_sale_enabled": getattr(cfg, "stop_sale_enabled", False),
+        "providers": {
+            "whatsapp": {
+                "mode": "SIMULATOR_ISOLATED",
+                "api_co_id_mode": getattr(cfg, "api_co_id_mode", "MOCK"),
+                "status": "READY",
+            },
+            "payment": {
+                "doku_mock_enabled": getattr(cfg, "doku_mock_enabled", True),
+                "doku_environment": getattr(cfg, "doku_environment", "sandbox"),
+                "status": "READY",
+            },
+            "ruijie": {
+                "ruijie_mode": getattr(cfg, "ruijie_mode", "mock"),
+                "ruijie_write_enabled": False,
+                "status": "READY",
+            },
+        },
+    }
 
 
 

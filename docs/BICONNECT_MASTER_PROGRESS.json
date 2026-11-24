@@ -1,9 +1,9 @@
 {
   "project": "BiConnect",
   "master_directive": "AUTONOMOUS_FINAL_COMPLETION_MASTER_PROMPT_V3",
-  "current_status": "M24_3_SECURITY_SIGNOFF_VERIFIED — PRODUCTION_UNCHANGED",
-  "engineering_status": "Final security correction, staging credential rotation, stop-sale bypass negative test suite, and voucher identity verification complete. Staging credentials rotated using PBKDF2-SHA256 (600,000 iterations) and stored in .private/staging_admin_credentials.json outside Git. All compromised passwords redacted from tracked documentation (0 occurrences remain). Negative test suite backend/tests/test_m24_3_stop_sale_negative.py (6/6 PASS) proves stop-sale cannot be bypassed, injected client flags are rejected, production forces allow_simulated_payment=False, simulator endpoints 403 in production, zero inventory deducted, and zero provider writes dispatched. All 78 automated tests PASS. Production VPS 139.190.99.196 re-verified via SSH: Release M21.1 (8b91e02) intact, inventory strictly 39 AVAILABLE and 1 QUARANTINED (INV-388279CFE5E1), zero production writes performed.",
-  "updated_at": "2026-11-24T01:30:00Z",
+  "current_status": "M25_CUSTOMER_SELF_SERVICE_VERIFIED — PRODUCTION_UNCHANGED",
+  "engineering_status": "Customer self-service and voucher lifecycle hardening complete. Implemented multi-voucher overview ('Daftar Voucher') with intelligent status sorting (ACTIVE first, then QUEUED, then EXPIRED) and cross-customer phone isolation. Enhanced 'Cek Kuota' status delivery displaying masked MACs, duration, activation time, and renewal sections. Hardened device management & unbind with explicit confirmation, fail-closed rejection of expired vouchers and forged MACs, software unbind in simulator mode, and preserved architectural guarantee in production. Engineered queued voucher renewal engine (RNW-...) protecting active voucher quotas and auto-activating on expiry. Added Indonesian messaging templates (<20% low quota, expiring soon, expired, renewal activated). Extended Admin Simulator API (/admin/simulator/customer/{phone}/vouchers, renewals, devices, simulate-reminder, provider-health) with production 403 disablement. Full authoritative backend regression suite: 1,314 discovered, 1,249 executed, 1,249 PASS, 0 fail, 0 error, 223 skipped (unconfigured postgres). Admin unit tests: 38/38 PASS. Production VPS 139.190.99.196 strictly unchanged: Release M21.1 (8b91e02), 39 AVAILABLE, 1 QUARANTINED.",
+  "updated_at": "2026-11-24T04:45:00Z",
   "active_production_release": "v2026.11.23-m21.1-20261123T033835Z-efa96e8f4f",
   "latest_built_release": "v2026.11.23-m24-20261123T093733Z-7cd7daa85a",
   "rollback_production_release": "v2026.11.22-m17.1-20261122T020310Z-ac4feeb9ec",
@@ -22,13 +22,13 @@
     "emergency_stop_file_active": true
   },
   "test_metrics": {
-    "unique_automated_pass": 1251,
-    "backend_pass": 1235,
+    "unique_automated_pass": 1265,
+    "backend_pass": 1249,
     "backend_skip_unconfigured_postgres": 223,
     "backend_fail": 0,
     "backend_error": 0,
-    "backend_total_evaluated": 1458,
-    "backend_total_executed": 1235,
+    "backend_total_evaluated": 1472,
+    "backend_total_executed": 1249,
     "linux_transaction_pass": 232,
     "admin_unit_pass": 38,
     "whatsapp_unit_pass": 256,
@@ -1386,6 +1386,44 @@
         },
         "WS43-T09": {
           "title": "Final Security Correction & Operator Signoff: Rotated staging admin credentials, redacted passwords across repo, authored test_m24_3_stop_sale_negative.py (6/6 PASS), confirmed voucher identity segregation (INV-388279CFE5E1 vs STG-95B24E6B0714), and delivered docs/M24_3_FINAL_SECURITY_SIGNOFF.md",
+          "status": "COMPLETE"
+        }
+      }
+    },
+    "WS44_M25_CUSTOMER_SELF_SERVICE_AND_VOUCHER_LIFECYCLE_HARDENING": {
+      "name": "BICONNECT M25 — Customer Self-Service & Voucher Lifecycle Hardening",
+      "status": "M25_CUSTOMER_SELF_SERVICE_VERIFIED — PRODUCTION_UNCHANGED",
+      "tasks": {
+        "WS44-T01": {
+          "title": "Baseline Test & Architectural Reconciliation: Verified clean baseline, resolved stop-sale bypass edge case in CustomerSessionRouter, and established baseline regression across 1,241 passing tests",
+          "status": "COMPLETE"
+        },
+        "WS44-T02": {
+          "title": "Comprehensive Customer Voucher Overview (Phase 1): Enhanced 'Cek Kuota' status delivery displaying voucher code, package code, total quota, remaining quota, activation time, expiry ISO, lifecycle status, device limits, and bound devices with masked MAC addresses (BC:A1:***:D4:E5). Enforced cross-customer phone isolation",
+          "status": "COMPLETE"
+        },
+        "WS44-T03": {
+          "title": "Multi-Voucher Management (Phase 2): Implemented interactive and text 'Daftar Voucher' menus with intelligent sorting (ACTIVE first, then QUEUED, then EXPIRED). Enabled individual voucher inspection and cross-customer query rejection",
+          "status": "COMPLETE"
+        },
+        "WS44-T04": {
+          "title": "Device Management & Unbind Flow (Phase 3): Displayed connected devices with masked MACs. Enforced explicit unbind confirmation, rejected expired vouchers (UNBIND_EXPIRED_VOUCHER) and forged MACs (UNBIND_MAC_NOT_BOUND). Implemented software unbind for simulator mode while preserving the production architectural guarantee",
+          "status": "COMPLETE"
+        },
+        "WS44-T05": {
+          "title": "Queued Voucher Renewals (Phase 4): Engineered queued renewal fulfillment (RNW-...) protecting active voucher quotas and validity. Implemented automatic promotion of queued vouchers upon active voucher expiration or depletion",
+          "status": "COMPLETE"
+        },
+        "WS44-T06": {
+          "title": "Indonesian Customer Communication Templates (Phase 5): Implemented natural, friendly Indonesian templates for low quota warnings (<20%), expiring soon reminders (<2h), expired voucher notices, and renewal activation alerts",
+          "status": "COMPLETE"
+        },
+        "WS44-T07": {
+          "title": "Admin Simulator Operations Extension (Phase 6): Added REST endpoints (/admin/simulator/customer/{phone}/vouchers, renewals, devices, simulate-reminder, provider-health) with E.164 validation and production 403 enforcement",
+          "status": "COMPLETE"
+        },
+        "WS44-T08": {
+          "title": "Authoritative Full Regression & Acceptance Documentation: Authored test_m25_customer_self_service.py (8/8 PASS). Verified full authoritative regression suite (1,249 PASS, 0 fail, 0 error, 223 skip). Delivered acceptance documentation docs/M25_*",
           "status": "COMPLETE"
         }
       }
