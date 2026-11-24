@@ -82,15 +82,15 @@ This matrix evaluates every functional and non-functional requirement across BiC
 
 ## 3. Overall Production Readiness Verdict
 
-**Current Engineering Verdict:** `M27_3_SQLITE_PERMISSION_REPAIR_VERIFIED — MAINTENANCE_COMPLETE`  
+**Current Engineering Verdict:** `M27_4_FAILED_RETEST_ROOT_CAUSE_CONFIRMED — PRODUCTION_RESTORED`  
 **Release Candidate Verdict:** `RELEASE_READY_PENDING_DEPLOYMENT_APPROVAL`  
-**Meta WABA Recovery Verdict:** `M27_3_SQLITE_PERMISSION_REPAIR_VERIFIED — MAINTENANCE_COMPLETE`  
+**Meta WABA Recovery Verdict:** `M27_4_FAILED_RETEST_ROOT_CAUSE_CONFIRMED — PRODUCTION_RESTORED`  
 **Ruijie Integration Verdict:** `M20_2_STAGE_B_SINGLE_VOUCHER_CREATION_VERIFIED — COMMERCIAL_SALES_DISABLED`  
 **Replenishment Engine Verdict:** `M21_AUTOMATIC_REPLENISHMENT_VERIFIED — LIVE_WRITES_DISABLED`  
-**WhatsApp Operations Verdict:** `M27_3_SQLITE_PERMISSION_REPAIR_VERIFIED — MAINTENANCE_COMPLETE`  
+**WhatsApp Operations Verdict:** `M27_4_FAILED_RETEST_ROOT_CAUSE_CONFIRMED — PRODUCTION_RESTORED`  
 **Prerequisites for Live Public Launch:**
 1. **Ruijie Open API Application Scope (BLK-RUIJIE):** **RESOLVED** in Milestone M19.2 via official V2.0.3 Section 2.1.1 fixed query parameter `token=d63dss0a81e4415a889ac5b78fsc904a`. Code 0 received. Read-only APIs accepted for Account Info, Network Group 8141116, 19 User Groups (10/10 BOT catalog aligned), and 5,713 live cloud vouchers. Path A pre-provisioned inventory fully active on VPS.
-2. **Meta WABA Account Restored (BLK-WA):** Operator reported appeal approval on Nov 23, 2026. Non-intrusive status check (Section 4 of `docs/BICONNECT_META_WABA_RECOVERY_HANDOFF.md`) required before live messaging.
+2. **Meta WABA Account Restored (BLK-WA):** Live single-message retest on Nov 24, 2026 at 17:50:56 WIB conclusively proved downstream Meta Cloud API still enforces Error 131031 (*"Akun WhatsApp Business Anda dikunci karena melanggar kebijakan."*). Official Meta Business Support appeal is required before any further live messaging.
 3. **API.CO.ID Master Key Rotated (BLK-CREDENTIAL):** Rotated via API.CO.ID portal per M18 runbook.
-4. **Controlled WhatsApp Pilot Verified:** Single-tester pilot (tester `62895618314660`) executed on real handset per `docs/BICONNECT_API_CO_ID_LIVE_PILOT_PLAN.md`.
+4. **Controlled WhatsApp Pilot Verified:** Single-tester pilot executed; application stack, worker, and sender lease verified; awaiting Meta WABA unlocking.
 5. **Payment Gateway Activation (BLK-PAYMENT):** Re-activate DOKU onboarding when operator approves commercial phase.

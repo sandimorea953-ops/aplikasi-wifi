@@ -1,9 +1,9 @@
 {
   "project": "BiConnect",
   "master_directive": "AUTONOMOUS_FINAL_COMPLETION_MASTER_PROMPT_V3",
-  "current_status": "M27_4_ISOLATED_PILOT_READY — LIVE_AUTHORIZATION_REQUIRED",
-  "engineering_status": "Milestone M27.4 (Isolated Pilot Database Preparation - Option A) verified. Confirmed 100% path resolution consistency across backend, worker, shutdown, and activation scripts via BICONNECT_API_CO_ID_PILOT_DATABASE_PATH. Verified historical M27.2 database (/var/lib/biconnect/api-co-id-pilot.sqlite) is 100% isolated, untouched, and unpolled (fuser confirms 0 handles). Proved safety of fresh isolated database (/var/lib/biconnect/api-co-id-pilot-m27-4.sqlite) across 13/13 automated test cases in test_m27_4_isolated_pilot_db.py. Executed live drill on VPS 139.190.99.196 proving deployed M21.1 code is fully functional with repaired sender lease permissions without requiring new release deployment. Documented idempotent activation and restoration runbook. Delivered docs/M27_4_ISOLATED_PILOT_DATABASE_READINESS.md.",
-  "updated_at": "2026-11-24T10:25:00Z",
+  "current_status": "M27_4_FAILED_RETEST_ROOT_CAUSE_CONFIRMED — PRODUCTION_RESTORED",
+  "engineering_status": "Milestone M27.4 Live Retest Forensics & Immediate Safe Containment completed. Executed authorized single-message live retest on VPS 139.190.99.196 under Option A (isolated database /var/lib/biconnect/api-co-id-pilot-m27-4.sqlite). Inbound 'Halo' webhook received from API.CO.ID IP 145.79.8.88 at 17:50:51 WIB, passed HMAC signature and allowlist validation, and was enqueued into inbox. Outbox worker claimed row 1, acquired sender lease on whatsapp-transports.sqlite (M27.3 permission fix verified live), and received HTTP 200 OK from API.CO.ID with provider message ID cmwukqf9240f7ldnqapzykhi5. Downstream Meta Cloud API rejected delivery asynchronously with Error 131031 ('Akun WhatsApp Business Anda dikunci karena melanggar kebijakan.'). Automatic fail-closed containment safely restored production to MOCK, enforced emergency stop, and restarted services within 3 seconds of failure. Preserved complete SQLite and log evidence in /var/backups/biconnect/forensics/m27_4_20261124/. Verified inventory strictly 39 AVAILABLE, 1 QUARANTINED. Delivered docs/M27_4_FAILED_LIVE_RETEST_FORENSICS.md.",
+  "updated_at": "2026-11-24T11:05:00Z",
   "active_production_release": "v2026.11.23-m21.1-20261123T033835Z-efa96e8f4f",
   "latest_built_release": "v2026.11.24-m26-20261124T055101Z-047e40bac5",
   "rollback_production_release": "v2026.11.22-m17.1-20261122T020310Z-ac4feeb9ec",
