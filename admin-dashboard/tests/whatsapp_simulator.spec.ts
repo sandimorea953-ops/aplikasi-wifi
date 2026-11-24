@@ -401,7 +401,7 @@ async function setupSimulatorRoutes(page: Page) {
 async function loginAndNavigateToSimulator(page: Page) {
   await page.goto('/')
   await page.getByLabel('Nama pengguna').fill('administrator')
-  await page.getByLabel('Password admin').fill('StagingSimulatorAdmin2026!')
+  await page.getByLabel('Password admin').fill(process.env.BICONNECT_ADMIN_PASSWORD || 'mock-admin-test-password')
   await page.getByRole('button', { name: 'Masuk ke Dashboard' }).click()
   await expect(page.getByRole('heading', { name: 'Overview operasional' })).toBeVisible()
 

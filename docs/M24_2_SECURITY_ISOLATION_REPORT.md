@@ -40,7 +40,7 @@ sudo sqlite3 /var/lib/biconnect/customer_vault.sqlite \
 AVAILABLE|39
 QUARANTINED|1
 ```
-*Exact invariant preserved: 39 sellable vouchers, 1 quarantined pilot voucher (ba2ae3bc6feb45f8b17d3d0317201f4a).*
+*Exact invariant preserved: 39 sellable vouchers, 1 quarantined voucher (INV-388279CFE5E1 / provider UUID f152e95ddaa841899c59dbb09a5125e3, BOT_7HARI_30GB, in-use on hardware). The M20.2 pilot staged voucher (STG-95B24E6B0714 / provider UUID ba2ae3bc6feb45f8b17d3d0317201f4a, BOT_1HARI_5GB) remains strictly isolated in air-gapped staging with 0 records in production.*
 
 ### 3.2 Service Health & Systemd State
 ```bash

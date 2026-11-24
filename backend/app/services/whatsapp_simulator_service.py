@@ -35,7 +35,7 @@ def get_simulator_vault_path() -> Path:
     env_path = os.getenv("BICONNECT_SIMULATOR_DB_PATH")
     if env_path:
         return Path(env_path)
-    base_dir = Path(__file__).resolve().parents[2] / ".private"
+    base_dir = Path(__file__).resolve().parents[3] / ".private"
     base_dir.mkdir(parents=True, exist_ok=True)
     return base_dir / "simulator_vault.sqlite"
 
@@ -397,8 +397,8 @@ class WhatsAppSimulatorService:
             self.store.save_order(paid_order)
             router.current_order = paid_order
 
-            # Trigger router payment confirmation
-            reply_text, reply_phase, new_state = router.process(text="cek status bayar", selected_id="btn_check_payment")
+            # Trigger router payment confirmation via simulated payment action
+            reply_text, reply_phase, new_state = router.process(text="simulasi", selected_id="btn_simulate_pay")
             router.state = "PAYMENT_CONFIRMED"
 
             # Record bot delivery in thread

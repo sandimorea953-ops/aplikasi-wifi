@@ -92,7 +92,7 @@ OK
 1. Open a browser to `http://127.0.0.1:4175`.
 2. Enter staging admin credentials:
    - **Username:** `administrator`
-   - **Password:** `StagingSimulatorAdmin2026!`
+   - **Password:** Stored in `.private/staging_admin_credentials.json` (dynamic PBKDF2-SHA256 credentials)
 3. Select **WhatsApp Simulator** from the navigation sidebar.
 
 ### 6.2 Customer Journey Walkthrough

@@ -23,7 +23,7 @@ Milestone **M24.2** validates the complete user experience of the **BiConnect Wh
 - **Test 1:** *Complete Commerce Journey: Login, Menu, 10 BOT Packages, Mock Checkout, QRIS Payment, and Voucher Delivery*
   - **Form factors verified:** Desktop, Mobile, Tablet (3/3 PASS).
   - **Steps covered:**
-    1. Authenticate with admin credentials (`administrator` / `StagingSimulatorAdmin2026!`).
+    1. Authenticate with admin credentials (`administrator` / `[REDACTED_STAGING_CREDENTIAL]`).
     2. Navigate to WhatsApp Simulator panel in sidebar.
     3. Verify initial `MENU` state and safety badges (`MOCK TRANSPORT`, `STOP_SALE ACTIVE`).
     4. Open 10-package catalog tab; verify all 10 BOT packages with official prices (`Rp 10.000` to `Rp 150.000`).

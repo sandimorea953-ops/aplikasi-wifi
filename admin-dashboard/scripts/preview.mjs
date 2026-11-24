@@ -6,6 +6,9 @@ import { fileURLToPath } from 'node:url'
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const distDir = path.resolve(__dirname, '../dist')
 
+const BACKEND_URL = process.env.BICONNECT_ADMIN_BACKEND || 'http://127.0.0.1:8795'
+const backendParsed = new URL(BACKEND_URL)
+
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'application/javascript; charset=utf-8',
@@ -21,6 +24,37 @@ const MIME_TYPES = {
 }
 
 const server = http.createServer((req, res) => {
+  // Proxy /api/admin requests to the backend server
+  if (req.url && (req.url.startsWith('/api/admin') || req.url.startsWith('/api/admin/'))) {
+    const targetPath = req.url.replace(/^\/api\/admin/, '/admin')
+    const proxyOptions = {
+      hostname: backendParsed.hostname,
+      port: backendParsed.port || 80,
+      path: targetPath,
+      method: req.method,
+      headers: {
+        ...req.headers,
+        host: `${backendParsed.hostname}:${backendParsed.port || 80}`,
+      },
+    }
+
+    const proxyReq = http.request(proxyOptions, (proxyRes) => {
+      res.writeHead(proxyRes.statusCode || 500, proxyRes.headers)
+      proxyRes.pipe(res, { end: true })
+    })
+
+    proxyReq.on('error', (err) => {
+      console.error(`[Preview Proxy Error] Failed to proxy ${req.method} ${req.url} to ${BACKEND_URL}:`, err.message)
+      if (!res.headersSent) {
+        res.writeHead(503, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ detail: `Backend unavailable at ${BACKEND_URL}: ${err.message}` }))
+      }
+    })
+
+    req.pipe(proxyReq, { end: true })
+    return
+  }
+
   const urlPath = req.url.split('?')[0]
   let filePath = path.join(distDir, urlPath === '/' ? 'index.html' : urlPath)
 
@@ -45,9 +79,10 @@ const server = http.createServer((req, res) => {
   })
 })
 
-const PORT = 4175
+const PORT = parseInt(process.env.PORT || '4175', 10)
 const HOST = '127.0.0.1'
 
 server.listen(PORT, HOST, () => {
   console.log(`Static preview server listening on http://${HOST}:${PORT}`)
+  console.log(`Proxying /api/admin -> ${BACKEND_URL}/admin`)
 })

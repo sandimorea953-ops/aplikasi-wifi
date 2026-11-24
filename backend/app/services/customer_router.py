@@ -261,8 +261,10 @@ class CustomerSessionRouter:
 
         # Strict Security Boundary (P0): In production, simulated payment bypass is FORCIBLY disabled.
         env = os.getenv("BICONNECT_ENVIRONMENT", "").lower() or os.getenv("ENVIRONMENT", "").lower()
+        settings_env = getattr(self.settings, "environment", "").lower() if self.settings else ""
+        is_prod = env == "production" or settings_env == "production"
         is_test = "unittest" in sys.modules or "pytest" in sys.modules or bool(os.getenv("PYTEST_CURRENT_TEST"))
-        if env == "production":
+        if is_prod:
             self.allow_simulated_payment = False
         elif allow_simulated_payment is not None:
             self.allow_simulated_payment = bool(allow_simulated_payment)
@@ -280,6 +282,17 @@ class CustomerSessionRouter:
         self.last_unbind_req_id: str | None = None
         self.last_unbind_voucher: str | None = None
         self.last_activity_time: float = time.time()
+
+    @property
+    def _is_stop_sale_active(self) -> bool:
+        """Determines whether STOP_SALE blocks customer transactions.
+        
+        Always returns False when allow_simulated_payment is True, allowing
+        safe operator/developer simulations without modifying production STOP_SALE status.
+        """
+        if self.allow_simulated_payment:
+            return False
+        return bool(getattr(self.settings, "stop_sale_enabled", False))
 
     def _match_pkg(self, text: str, selected_id: str) -> InternetPackage | None:
         clean_text = (text or "").strip().lower()
@@ -440,7 +453,7 @@ class CustomerSessionRouter:
         )
 
     def get_detail_interactive(self, pkg: InternetPackage) -> dict:
-        if not getattr(self.settings, "stop_sale_enabled", False) and not self._is_mock_only_blocked(pkg):
+        if not self._is_stop_sale_active and not self._is_mock_only_blocked(pkg):
             self.stage_package(pkg)
         else:
             self.last_selected_pkg = pkg
@@ -1593,7 +1606,7 @@ class CustomerSessionRouter:
 
     def _initiate_doku_checkout_payment(self) -> tuple[str, str, str]:
         """Initiates real DOKU Checkout payment or reuses existing payment URL idempotently."""
-        if getattr(self.settings, "stop_sale_enabled", False):
+        if self._is_stop_sale_active:
             return self._stop_sale_reply()
         order = self.current_order
         if not order:
@@ -1857,7 +1870,7 @@ class CustomerSessionRouter:
             if pkg:
                 if self._is_mock_only_blocked(pkg):
                     return self._mock_only_reply(pkg)
-                if not getattr(self.settings, "stop_sale_enabled", False):
+                if not self._is_stop_sale_active:
                     self.stage_package(pkg)
                 else:
                     self.last_selected_pkg = pkg
@@ -1883,7 +1896,7 @@ class CustomerSessionRouter:
                 pkg = sorted_pkgs[idx]
                 if self._is_mock_only_blocked(pkg):
                     return self._mock_only_reply(pkg)
-                if not getattr(self.settings, "stop_sale_enabled", False):
+                if not self._is_stop_sale_active:
                     self.stage_package(pkg)
                 else:
                     self.last_selected_pkg = pkg
@@ -1895,7 +1908,7 @@ class CustomerSessionRouter:
             if pkg:
                 if self._is_mock_only_blocked(pkg):
                     return self._mock_only_reply(pkg)
-                if not getattr(self.settings, "stop_sale_enabled", False):
+                if not self._is_stop_sale_active:
                     self.stage_package(pkg)
                 else:
                     self.last_selected_pkg = pkg
@@ -1916,7 +1929,7 @@ class CustomerSessionRouter:
                 return (self.get_packages_text(), "PACKAGES_REPLY", self.state)
 
             if text in ("1", "beli", "beli sekarang", "lanjut", "order", "pesan") or sel in ("btn_buy_now", "buy"):
-                if getattr(self.settings, "stop_sale_enabled", False):
+                if self._is_stop_sale_active:
                     return self._stop_sale_reply()
                 if self.last_selected_pkg and self._is_mock_only_blocked(self.last_selected_pkg):
                     return self._mock_only_reply(self.last_selected_pkg)
@@ -1928,7 +1941,7 @@ class CustomerSessionRouter:
             if pkg:
                 if self._is_mock_only_blocked(pkg):
                     return self._mock_only_reply(pkg)
-                if not getattr(self.settings, "stop_sale_enabled", False):
+                if not self._is_stop_sale_active:
                     self.stage_package(pkg)
                 else:
                     self.last_selected_pkg = pkg
@@ -1964,7 +1977,7 @@ class CustomerSessionRouter:
                 return (self.get_detail_text(pkg), "DETAIL_REPLY", self.state)
 
             # Guard all purchase/payment initiation methods when emergency stop-sale is active
-            if getattr(self.settings, "stop_sale_enabled", False) and (
+            if self._is_stop_sale_active and (
                 sel in ("btn_pay_briva", "btn_pay_bjbva", "btn_pay_qris", "btn_qris_pay", "btn_confirm_buy", "btn_simulate_pay")
                 or text in ("1", "2", "3", "bri", "briva", "bri va", "bjb", "bjbva", "bjb va", "qris", "qris sandbox", "simulasi", "bayar", "lunas")
             ):
@@ -2145,7 +2158,7 @@ class CustomerSessionRouter:
                 return (self.get_repurchase_text(), "REPURCHASE_REPLY", self.state)
 
             if sel == "btn_repurchase_same":
-                if getattr(self.settings, "stop_sale_enabled", False):
+                if self._is_stop_sale_active:
                     return self._stop_sale_reply()
                 last_order = self.store.get_last_successful_order(self.recipient)
                 pkg = get_package_by_code(last_order.package_code) if last_order else None
@@ -2529,7 +2542,7 @@ class CustomerSessionRouter:
         # ---------------------------------------------------------------------
         elif self.state == "REPURCHASE":
             if text in ("beli", "beli paket sama", "ya", "1") or sel == "btn_repurchase_same":
-                if getattr(self.settings, "stop_sale_enabled", False):
+                if self._is_stop_sale_active:
                     return self._stop_sale_reply()
                 last_order = self.store.get_last_successful_order(self.recipient)
                 if not last_order:
