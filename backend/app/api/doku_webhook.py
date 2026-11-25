@@ -144,6 +144,10 @@ def process_checkout_notification(
         logger.error(f"Order not found in customer vault: {order_id}")
         raise HTTPException(404, f"Order {order_id} not found")
 
+    if order.payment_method and order.payment_method == "MAYAR":
+        logger.critical(f"SECURITY VIOLATION: DOKU webhook received for Mayar order {order_id}")
+        raise HTTPException(409, f"Payment method mismatch: Order {order_id} was created with method {order.payment_method}, cannot be settled via DOKU")
+
     # Idempotency check: if already PAID or FULFILLED, return HTTP 200 immediately
     if order.payment_status in (PaymentStatus.PAID, PaymentStatus.SIMULATED_PAID):
         logger.info(f"Idempotent: Order {order_id} already marked PAID. Returning HTTP 200.")
@@ -260,6 +264,10 @@ def process_snap_va_notification(
         logger.error(f"SNAP VA order not found: {order_id}")
         raise HTTPException(404, f"Order {order_id} not found")
 
+    if order.payment_method and order.payment_method == "MAYAR":
+        logger.critical(f"SECURITY VIOLATION: DOKU SNAP VA webhook received for Mayar order {order_id}")
+        raise HTTPException(409, f"Payment method mismatch: Order {order_id} was created with method {order.payment_method}, cannot be settled via DOKU")
+
     snap_success_response = {
         "responseCode": "2002500",
         "responseMessage": "Successful",
@@ -319,6 +327,11 @@ def _resolve_settings(request: Request, dep_settings: Settings = Depends(get_set
     return getattr(request.app.state, "settings", None) or dep_settings
 
 
+def _resolve_store(request: Request, settings: Settings = Depends(_resolve_settings)) -> CustomerDataStore:
+    db_path = getattr(settings, "vault_db_path", None)
+    return CustomerDataStore(db_path=db_path)
+
+
 @router.post("/api/v1/payments/doku/notify")
 @router.post("/checkout/notifications")
 @router.post("/doku/webhook")
@@ -326,7 +339,7 @@ def _resolve_settings(request: Request, dep_settings: Settings = Depends(get_set
 async def handle_checkout_notification(
     request: Request,
     settings: Settings = Depends(_resolve_settings),
-    store: CustomerDataStore = Depends(get_customer_store),
+    store: CustomerDataStore = Depends(_resolve_store),
 ):
     """Processes verified DOKU Checkout / QRIS payment notification."""
     raw_body = await read_bounded_body(request)
@@ -344,7 +357,7 @@ async def handle_checkout_notification(
 async def handle_snap_va_notification(
     request: Request,
     settings: Settings = Depends(_resolve_settings),
-    store: CustomerDataStore = Depends(get_customer_store),
+    store: CustomerDataStore = Depends(_resolve_store),
 ):
     """Processes Bank Indonesia SNAP Virtual Account payment notification."""
     raw_body = await read_bounded_body(request)

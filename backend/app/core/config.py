@@ -210,6 +210,10 @@ class Settings(BaseSettings):
         default="https://wifi.biconnect.id/payment-finish",
         validation_alias=AliasChoices("BICONNECT_MAYAR_REDIRECT_URL", "MAYAR_REDIRECT_URL", "mayar_redirect_url"),
     )
+    mayar_merchant_id: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("BICONNECT_MAYAR_MERCHANT_ID", "MAYAR_MERCHANT_ID", "mayar_merchant_id"),
+    )
 
     # SQLite Vault & Encryption Hardening
     vault_db_path: str | None = None

@@ -159,32 +159,98 @@ def process_mayar_notification(
         logger.error("Order %s not found in customer vault", order_id)
         raise HTTPException(404, f"Order {order_id} not found")
 
-    if order.payment_status in (PaymentStatus.PAID, PaymentStatus.SIMULATED_PAID):
-        logger.info("Idempotent: Order %s already marked PAID. Returning HTTP 200.", order_id)
+    # Payment Method Isolation: strictly reject cross-gateway settlement
+    if order.payment_method and order.payment_method != "MAYAR":
+        logger.critical(
+            "SECURITY VIOLATION: Mayar webhook received for non-Mayar order %s (method=%s)",
+            order_id,
+            order.payment_method,
+        )
+        raise HTTPException(
+            409,
+            f"Payment method mismatch: Order {order_id} was created with method {order.payment_method}, cannot be settled via Mayar",
+        )
+
+    if order.payment_status in (PaymentStatus.PAID, PaymentStatus.SIMULATED_PAID) or order.order_status == OrderStatus.FULFILLED:
+        logger.info("Idempotent: Order %s already marked PAID/FULFILLED. Returning HTTP 200.", order_id)
         return {"status": "SUCCESS", "message": "Already processed", "order_id": order_id}
 
     if order.order_status in _TERMINAL_NON_PAYABLE_STATES or order.payment_status == PaymentStatus.EXPIRED:
         logger.warning("Rejected webhook for terminal/non-payable order %s (%s)", order_id, order.order_status.value)
         raise HTTPException(409, f"Order {order_id} is in terminal state {order.order_status.value}")
 
-    # 5. Status / Event Check
+    # 5. Pre-inquiry check: explicit failure or non-settlement callbacks are ignored immediately
     raw_status = event_data.get("status")
     status_str = str(raw_status).upper() if raw_status is not None else ""
-    is_explicit_failure = (raw_status is False) or (status_str in ("FAILED", "EXPIRED", "CANCELLED", "FALSE"))
+    is_explicit_failure = (raw_status is False) or (status_str in ("FAILED", "EXPIRED", "CANCELLED", "FALSE", "UNPAID"))
     if is_explicit_failure:
         logger.warning("Explicit failed/unsettled status received (%s / %s) for order %s. Ignored.", event, status_str, order_id)
         return {"status": "IGNORED", "message": f"Status {status_str} does not finalize order"}
 
-    is_settled = (
+    is_settled_claim = (
         event == "payment.received"
         or (raw_status is True)
         or (status_str in ("PAID", "SETTLED", "SUCCESS", "TRUE"))
     )
-    if not is_settled:
+    if not is_settled_claim:
         logger.warning("Non-success event/status received (%s / %s) for order %s. Ignored.", event, status_str, order_id)
         return {"status": "IGNORED", "message": f"Status {status_str} does not finalize order"}
 
-    # 6. Currency Verification
+    # 6. Extract payment reference
+    provider_ref = event_data.get("id") or order.payment_reference or f"INV-MAYAR-{order.order_id}"
+
+    # 7. Independent Outbound Payment Settlement Verification via Server Credentials
+    from app.integrations.mayar.adapter import MayarCheckoutAdapter
+    adapter = MayarCheckoutAdapter(settings=settings)
+    expected_merchant = getattr(settings, "mayar_merchant_id", None)
+
+    verification = adapter.verify_settlement(
+        payment_reference=provider_ref,
+        expected_amount=order.price_idr,
+        expected_currency="IDR",
+        expected_merchant_id=expected_merchant,
+    )
+
+    if verification.status in ("TIMEOUT", "ERROR"):
+        logger.error(
+            "Mayar settlement verification unavailable (%s): %s for order %s. Transitioning to SETTLEMENT_VERIFICATION_PENDING.",
+            verification.status,
+            verification.error_message,
+            order_id,
+        )
+        pending_order = order.with_status(
+            OrderStatus.SETTLEMENT_VERIFICATION_PENDING,
+            PaymentStatus.SETTLEMENT_VERIFICATION_PENDING,
+        )
+        store.save_order(pending_order)
+        raise HTTPException(
+            503,
+            f"Settlement verification unavailable ({verification.status}): provider inquiry pending retry",
+        )
+
+    if verification.status == "NOT_FOUND":
+        logger.error("Mayar settlement verification: payment reference %s not found on Mayar for order %s", provider_ref, order_id)
+        raise HTTPException(404, f"Payment reference {provider_ref} not found on Mayar")
+
+    if verification.status == "MISMATCH":
+        logger.critical(
+            "SECURITY ALERT: Mayar settlement verification mismatch for order %s: %s",
+            order_id,
+            verification.error_message,
+        )
+        mismatch_order = order.with_status(OrderStatus.FULFILLMENT_MISMATCH, PaymentStatus.FAILED)
+        store.save_order(mismatch_order)
+        raise HTTPException(409, f"Settlement verification mismatch: {verification.error_message}")
+
+    if not verification.verified or verification.status != "PAID":
+        logger.warning(
+            "Mayar settlement verification reported unsettled status (%s) for order %s. Ignored without fulfillment.",
+            verification.status,
+            order_id,
+        )
+        return {"status": "IGNORED", "message": f"Settlement status is {verification.status}"}
+
+    # 7. Payload Consistency Verification
     raw_currency = (event_data.get("currency") or data.get("currency") or "").strip().upper()
     if raw_currency and raw_currency != "IDR":
         logger.critical("SECURITY ALERT: Currency mismatch for order %s: %s", order_id, raw_currency)
@@ -192,10 +258,9 @@ def process_mayar_notification(
         store.save_order(mismatch_order)
         raise HTTPException(409, "Payment currency mismatch")
 
-    # 7. Exact IDR Amount Verification
     raw_amount = event_data.get("amount") or data.get("amount")
     parsed_amount = _parse_exact_idr_amount(raw_amount)
-    if parsed_amount is None or parsed_amount != Decimal(order.price_idr):
+    if parsed_amount is not None and parsed_amount != Decimal(order.price_idr):
         logger.critical(
             "SECURITY ALERT: Amount mismatch for order %s! Expected Rp%s, received %s",
             order_id,
@@ -214,7 +279,7 @@ def process_mayar_notification(
     return {
         "status": "SUCCESS",
         "order_id": order_id,
-        "amount": int(parsed_amount),
+        "amount": order.price_idr,
         "message": "Payment verified and voucher fulfilled",
     }
 
