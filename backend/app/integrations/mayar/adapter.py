@@ -121,10 +121,14 @@ class MayarCheckoutAdapter(BasePaymentAdapter):
             )
 
         base_url = self._get_base_url()
-        endpoint = f"{base_url}/hl/v2/invoice/create"
+        endpoints = [
+            f"{base_url}/hl/v2/invoice/create",
+            f"{base_url}/hl/v2/invoices/create",
+        ]
         redirect_url = override_redirect_url or getattr(self.settings, "mayar_redirect_url", None) or "https://wifi.biconnect.id/payment-finish"
 
         phone_tail = customer_phone[-4:] if len(customer_phone) >= 4 else customer_phone
+        desc = order.package_name or order.package_code
         payload = {
             "name": f"Pelanggan {phone_tail}",
             "email": f"{customer_phone}@wifi.biconnect.id",
@@ -134,8 +138,10 @@ class MayarCheckoutAdapter(BasePaymentAdapter):
             "redirectUrl": redirect_url,
             "items": [
                 {
-                    "name": order.package_name or order.package_code,
+                    "description": desc,
+                    "name": desc,
                     "quantity": 1,
+                    "rate": order.price_idr,
                     "price": order.price_idr,
                 }
             ],
@@ -152,17 +158,24 @@ class MayarCheckoutAdapter(BasePaymentAdapter):
 
         try:
             with httpx.Client(timeout=15.0) as client:
-                res = client.post(endpoint, json=payload, headers=headers)
-                if res.status_code not in (200, 201):
-                    logger.error("Mayar invoice creation failed (HTTP %s): %s", res.status_code, res.text)
+                res = None
+                for ep in endpoints:
+                    res = client.post(ep, json=payload, headers=headers)
+                    if res.status_code != 404:
+                        break
+
+                if res is None or res.status_code not in (200, 201):
+                    status_code = res.status_code if res is not None else 500
+                    body_text = res.text if res is not None else "No response"
+                    logger.error("Mayar invoice creation failed (HTTP %s): %s", status_code, body_text)
                     return PaymentResult(
                         success=False,
                         payment_method=PaymentMethod.MAYAR,
                         order_id=order.order_id,
                         payment_reference=f"INV-MAYAR-{order.order_id}",
                         amount_idr=order.price_idr,
-                        error_message=f"Mayar invoice creation failed with status {res.status_code}",
-                        raw_response={"status_code": res.status_code, "body": res.text},
+                        error_message=f"Mayar invoice creation failed with status {status_code}",
+                        raw_response={"status_code": status_code, "body": body_text},
                     )
 
                 data = res.json()
@@ -181,6 +194,11 @@ class MayarCheckoutAdapter(BasePaymentAdapter):
                         error_message="Mayar tidak mengembalikan tautan pembayaran yang valid",
                         raw_response=data,
                     )
+
+                if payment_url.startswith("//"):
+                    payment_url = "https:" + payment_url
+                elif not payment_url.startswith("http://") and not payment_url.startswith("https://"):
+                    payment_url = "https://" + payment_url
 
                 return PaymentResult(
                     success=True,

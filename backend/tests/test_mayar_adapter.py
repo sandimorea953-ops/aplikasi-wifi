@@ -261,6 +261,301 @@ class MayarAdapterTests(unittest.TestCase):
         self.assertEqual(updated_order.order_status, OrderStatus.FULFILLMENT_MISMATCH)
         self.assertEqual(updated_order.payment_status, PaymentStatus.FAILED)
 
+    def test_mayar_webhook_missing_and_forged_token_rejected_403(self) -> None:
+        token = "secret_mayar_audit_token_12345"
+        settings = Settings(
+            _env_file=None,
+            environment="test",
+            mayar_enabled=True,
+            mayar_webhook_token=SecretStr(token),
+            vault_db_path=str(self.db_path),
+        )
+        app = create_app(settings)
+        client = TestClient(app)
+
+        order = self.make_order("ORD-MAYAR-SEC-01", 6000)
+        self.store.save_order(order)
+
+        payload = {
+            "event": "payment.received",
+            "data": {"id": "inv_sec_01", "status": "PAID", "amount": 6000, "extraData": {"order_id": order.order_id}},
+        }
+
+        # 1. Missing Token
+        res_missing = client.post("/api/v1/payments/mayar/notify", json=payload)
+        self.assertEqual(res_missing.status_code, 403)
+
+        # 2. Forged Header Token
+        res_forged_header = client.post(
+            "/api/v1/payments/mayar/notify",
+            json=payload,
+            headers={"x-mayar-token": "attacker_fake_token"},
+        )
+        self.assertEqual(res_forged_header.status_code, 403)
+
+        # 3. Forged Query Token
+        res_forged_query = client.post(
+            "/api/v1/payments/mayar/notify?token=attacker_fake_token",
+            json=payload,
+        )
+        self.assertEqual(res_forged_query.status_code, 403)
+
+        # Verify order was not fulfilled
+        unchanged_order = self.store.get_order(order.order_id)
+        self.assertEqual(unchanged_order.payment_status, PaymentStatus.UNPAID)
+        self.assertIsNone(self.store.get_voucher_by_order_id(order.order_id))
+
+    def test_mayar_webhook_malformed_payload_and_missing_order_id_400(self) -> None:
+        token = "secret_mayar_audit_token_12345"
+        settings = Settings(
+            _env_file=None,
+            environment="test",
+            mayar_enabled=True,
+            mayar_webhook_token=SecretStr(token),
+            vault_db_path=str(self.db_path),
+        )
+        app = create_app(settings)
+        client = TestClient(app)
+
+        # 1. Non-JSON body -> 400
+        res_malformed = client.post(
+            "/api/v1/payments/mayar/notify",
+            content=b"this-is-not-json",
+            headers={"x-mayar-token": token, "content-type": "application/json"},
+        )
+        self.assertEqual(res_malformed.status_code, 400)
+
+        # 2. Valid JSON but missing order_id -> 400
+        res_no_order = client.post(
+            "/api/v1/payments/mayar/notify",
+            json={"event": "payment.received", "data": {"id": "inv_123", "amount": 6000, "status": "PAID"}},
+            headers={"x-mayar-token": token},
+        )
+        self.assertEqual(res_no_order.status_code, 400)
+
+    def test_mayar_webhook_unknown_order_returns_404(self) -> None:
+        token = "secret_mayar_audit_token_12345"
+        settings = Settings(
+            _env_file=None,
+            environment="test",
+            mayar_enabled=True,
+            mayar_webhook_token=SecretStr(token),
+            vault_db_path=str(self.db_path),
+        )
+        app = create_app(settings)
+        client = TestClient(app)
+
+        res = client.post(
+            "/api/v1/payments/mayar/notify",
+            json={
+                "event": "payment.received",
+                "data": {"id": "inv_unknown", "amount": 6000, "status": "PAID", "extraData": {"order_id": "ORD-DOES-NOT-EXIST"}},
+            },
+            headers={"x-mayar-token": token},
+        )
+        self.assertEqual(res.status_code, 404)
+
+    def test_mayar_webhook_unsettled_and_failed_events_ignored_without_fulfillment(self) -> None:
+        token = "secret_mayar_audit_token_12345"
+        settings = Settings(
+            _env_file=None,
+            environment="test",
+            mayar_enabled=True,
+            mayar_webhook_token=SecretStr(token),
+            vault_db_path=str(self.db_path),
+        )
+        app = create_app(settings)
+        client = TestClient(app)
+
+        unsettled_payloads = [
+            # Explicit status False
+            {"event": "payment.received", "data": {"id": "inv_f1", "status": False, "amount": 6000, "extraData": {"order_id": "ORD-UNSETTLED-01"}}},
+            # Explicit FAILED status
+            {"event": "payment.received", "data": {"id": "inv_f2", "status": "FAILED", "amount": 6000, "extraData": {"order_id": "ORD-UNSETTLED-01"}}},
+            # Explicit EXPIRED status
+            {"event": "payment.received", "data": {"id": "inv_f3", "status": "EXPIRED", "amount": 6000, "extraData": {"order_id": "ORD-UNSETTLED-01"}}},
+            # Non-payment event with UNPAID status
+            {"event": "payment.reminder", "data": {"id": "inv_f4", "status": "UNPAID", "amount": 6000, "extraData": {"order_id": "ORD-UNSETTLED-01"}}},
+        ]
+
+        for payload in unsettled_payloads:
+            order = self.make_order("ORD-UNSETTLED-01", 6000)
+            self.store.save_order(order)
+
+            res = client.post(
+                "/api/v1/payments/mayar/notify",
+                json=payload,
+                headers={"x-mayar-token": token},
+            )
+            self.assertEqual(res.status_code, 200)
+            self.assertEqual(res.json()["status"], "IGNORED")
+
+            # Must NEVER allocate a voucher
+            db_order = self.store.get_order(order.order_id)
+            self.assertEqual(db_order.payment_status, PaymentStatus.UNPAID)
+            self.assertEqual(db_order.order_status, OrderStatus.WAITING_PAYMENT)
+            self.assertIsNone(self.store.get_voucher_by_order_id(order.order_id))
+
+    def test_mayar_webhook_terminal_order_rejected_409(self) -> None:
+        token = "secret_mayar_audit_token_12345"
+        settings = Settings(
+            _env_file=None,
+            environment="test",
+            mayar_enabled=True,
+            mayar_webhook_token=SecretStr(token),
+            vault_db_path=str(self.db_path),
+        )
+        app = create_app(settings)
+        client = TestClient(app)
+
+        order = self.make_order("ORD-TERMINAL-01", 6000, status=OrderStatus.CANCELLED)
+        self.store.save_order(order)
+
+        payload = {
+            "event": "payment.received",
+            "data": {"id": "inv_term", "status": "PAID", "amount": 6000, "extraData": {"order_id": order.order_id}},
+        }
+
+        res = client.post(
+            "/api/v1/payments/mayar/notify",
+            json=payload,
+            headers={"x-mayar-token": token},
+        )
+        self.assertEqual(res.status_code, 409)
+
+    def test_mayar_webhook_currency_mismatch_rejected_409(self) -> None:
+        token = "secret_mayar_audit_token_12345"
+        settings = Settings(
+            _env_file=None,
+            environment="test",
+            mayar_enabled=True,
+            mayar_webhook_token=SecretStr(token),
+            vault_db_path=str(self.db_path),
+        )
+        app = create_app(settings)
+        client = TestClient(app)
+
+        order = self.make_order("ORD-CURR-MISMATCH-01", 6000)
+        self.store.save_order(order)
+
+        payload = {
+            "event": "payment.received",
+            "data": {
+                "id": "inv_curr_mismatch",
+                "status": "PAID",
+                "amount": 6000,
+                "currency": "USD",  # Non-IDR currency
+                "extraData": {"order_id": order.order_id},
+            },
+        }
+
+        res = client.post(
+            "/api/v1/payments/mayar/notify",
+            json=payload,
+            headers={"x-mayar-token": token},
+        )
+        self.assertEqual(res.status_code, 409)
+
+        db_order = self.store.get_order(order.order_id)
+        self.assertEqual(db_order.order_status, OrderStatus.FULFILLMENT_MISMATCH)
+        self.assertEqual(db_order.payment_status, PaymentStatus.FAILED)
+        self.assertIsNone(self.store.get_voucher_by_order_id(order.order_id))
+
+    def test_mayar_webhook_query_param_token_and_alias_endpoint(self) -> None:
+        token = "secret_mayar_query_token_12345"
+        settings = Settings(
+            _env_file=None,
+            environment="test",
+            mayar_enabled=True,
+            mayar_webhook_token=SecretStr(token),
+            vault_db_path=str(self.db_path),
+        )
+        app = create_app(settings)
+        client = TestClient(app)
+
+        # Test query parameter token on canonical endpoint
+        order1 = self.make_order("ORD-QUERY-TOKEN-01", 6000)
+        self.store.save_order(order1)
+        res1 = client.post(
+            f"/api/v1/payments/mayar/notify?token={token}",
+            json={
+                "event": "payment.received",
+                "data": {"id": "inv_q1", "status": "PAID", "amount": 6000, "extraData": {"order_id": order1.order_id}},
+            },
+        )
+        self.assertEqual(res1.status_code, 200)
+        self.assertEqual(self.store.get_order(order1.order_id).order_status, OrderStatus.FULFILLED)
+
+        # Test query parameter token on alias endpoint `/mayar/webhook`
+        order2 = self.make_order("ORD-QUERY-TOKEN-02", 6000)
+        self.store.save_order(order2)
+        res2 = client.post(
+            f"/mayar/webhook?token={token}",
+            json={
+                "event": "payment.received",
+                "data": {"id": "inv_q2", "status": "PAID", "amount": 6000, "extraData": {"order_id": order2.order_id}},
+            },
+        )
+        self.assertEqual(res2.status_code, 200)
+        self.assertEqual(self.store.get_order(order2.order_id).order_status, OrderStatus.FULFILLED)
+
+    def test_mayar_disabled_in_production_fails_closed_503(self) -> None:
+        token = "secret_mayar_prod_token"
+        settings = Settings(
+            _env_file=None,
+            environment="production",
+            mayar_enabled=False,  # Disabled in production
+            mayar_webhook_token=SecretStr(token),
+            vault_db_path=str(self.db_path),
+        )
+        app = create_app(settings)
+        client = TestClient(app)
+
+        res = client.post(
+            "/api/v1/payments/mayar/notify",
+            json={
+                "event": "payment.received",
+                "data": {"id": "inv_prod_disabled", "status": "PAID", "amount": 6000, "extraData": {"order_id": "ORD-01"}},
+            },
+            headers={"x-mayar-token": token},
+        )
+        self.assertEqual(res.status_code, 503)
+
+    def test_mayar_api_v2_payload_rate_and_description_schema(self) -> None:
+        settings = Settings(
+            _env_file=None,
+            mayar_enabled=True,
+            mayar_mode="sandbox",
+            mayar_api_key=SecretStr("mock_sec_key_v2"),
+        )
+        adapter = MayarCheckoutAdapter(settings)
+        order = self.make_order("ORD-MAYAR-V2-01", 6000)
+
+        mock_resp = httpx.Response(
+            200,
+            json={
+                "statusCode": 200,
+                "data": {"id": "inv_v2_123", "link": "https://pub-sandbox.mayar.club/inv_v2_123"},
+            },
+            request=httpx.Request("POST", "https://api.mayar.io/hl/v2/invoice/create"),
+        )
+
+        with mock.patch("httpx.Client.post", return_value=mock_resp) as mock_post:
+            res = adapter.create_payment(order, "6281234567890")
+            self.assertTrue(res.success)
+            mock_post.assert_called_once()
+            _, kwargs = mock_post.call_args
+            sent_payload = kwargs["json"]
+            self.assertEqual(sent_payload["amount"], 6000)
+            items = sent_payload["items"]
+            self.assertEqual(len(items), 1)
+            # Official Mayar API v2 fields: rate and description
+            self.assertEqual(items[0]["rate"], 6000)
+            self.assertEqual(items[0]["price"], 6000)
+            self.assertTrue("description" in items[0])
+            self.assertTrue("name" in items[0])
+            self.assertEqual(sent_payload["extraData"]["order_id"], order.order_id)
+
 
 if __name__ == "__main__":
     unittest.main()

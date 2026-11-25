@@ -119,6 +119,11 @@ def process_mayar_notification(
     settings: Settings,
     store: CustomerDataStore,
 ) -> dict[str, Any]:
+    # 0. Fail-closed if disabled in production
+    if settings.environment == "production" and not getattr(settings, "mayar_enabled", False):
+        logger.warning("Rejected webhook: Mayar integration is disabled in production settings")
+        raise HTTPException(503, "Mayar payment gateway disabled by configuration")
+
     # 1. Token Verification
     x_mayar_token = headers.get("x-mayar-token")
     auth_header = headers.get("authorization")
@@ -163,8 +168,18 @@ def process_mayar_notification(
         raise HTTPException(409, f"Order {order_id} is in terminal state {order.order_status.value}")
 
     # 5. Status / Event Check
-    status_str = (event_data.get("status") or "").upper()
-    is_settled = (event == "payment.received") or (status_str in ("PAID", "SETTLED", "SUCCESS"))
+    raw_status = event_data.get("status")
+    status_str = str(raw_status).upper() if raw_status is not None else ""
+    is_explicit_failure = (raw_status is False) or (status_str in ("FAILED", "EXPIRED", "CANCELLED", "FALSE"))
+    if is_explicit_failure:
+        logger.warning("Explicit failed/unsettled status received (%s / %s) for order %s. Ignored.", event, status_str, order_id)
+        return {"status": "IGNORED", "message": f"Status {status_str} does not finalize order"}
+
+    is_settled = (
+        event == "payment.received"
+        or (raw_status is True)
+        or (status_str in ("PAID", "SETTLED", "SUCCESS", "TRUE"))
+    )
     if not is_settled:
         logger.warning("Non-success event/status received (%s / %s) for order %s. Ignored.", event, status_str, order_id)
         return {"status": "IGNORED", "message": f"Status {status_str} does not finalize order"}
