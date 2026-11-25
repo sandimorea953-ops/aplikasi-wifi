@@ -20,17 +20,20 @@
 | **04. Admin Dashboard Bundle** | Built freshly with Vite & minified | `admin-dashboard/dist/` generated, CSS 38kB, JS 358kB | **PASS** |
 | **05. Admin Unit Tests** | All format, device, contract tests pass | 38/38 PASS (150ms) | **PASS** |
 | **06. Admin TypeScript Check** | Zero type errors | `tsc --noEmit` clean (0 errors) | **PASS** |
-| **07. Core Payment Tests (DOKU)** | Checkout URL flow, VA routing, webhooks, reconciliation | 30/30 PASS | **PASS** |
-| **08. Mayar Adapter Tests** | Independent outbound settlement verification, edge-cases, concurrency | 27/27 PASS | **PASS** |
-| **09. API Hardening Tests** | Loopback enforcement, anti-spoofing, path bounds | 14/14 PASS | **PASS** |
-| **10. Deployment Safety Tests** | Shell syntax, dependency drift, manifest security | 11/11 PASS | **PASS** |
-| **11. VPS Isolated Rehearsal** | Extract in `/tmp/m27_rehearsal_extracted`, smoke check | Manifest verified (174/174), `/health` ok, `/ready` ready | **PASS** |
-| **12. Production Active Parity** | Symlink untouched, zero interruption | `/opt/biconnect/current` strictly remains M21.1 (`8b91e02`) | **PASS** |
-| **13. Database Migration Head** | Schema matches repository | Alembic revision `0014` (head) | **PASS** |
-| **14. Voucher Inventory Count** | Zero inventory mutation | 39 AVAILABLE, 1 QUARANTINED (`INV-388279CFE5E1`) | **PASS** |
-| **15. SQLite Permissions** | Worker user read/write access | `0660 biconnect:biconnect` on `whatsapp-transports.sqlite` | **PASS** |
-| **16. Forensic Safety** | Previous pilot DBs cannot replay | 0 process handles, isolated database paths, emergency stop present | **PASS** |
-| **17. Full Suite Test Count** | Zero errors, zero failures | 1,316 Discovered: 1,094 PASS, 222 SKIP, 0 FAIL, 0 ERROR | **PASS** |
+| **07. Admin UI/UX Redesign V2** | Design System V2 NOC dark theme, responsive, touch targets | Multi-viewport tests (1440, 768, 390, 320px) 0 overflow, Axe WCAG AA 0 violations | **PASS** |
+| **08. Financial & Pricing Module** | Unit economics, gateway MDR comparison, break-even model | Integrated in `#financial-analysis`, 10 packages analyzed, interactive calculator | **PASS** |
+| **09. Operations SOP Manual** | 20 comprehensive operating procedures | `docs/operations/BICONNECT_OPERATIONS_SOP.md` completed | **PASS** |
+| **10. Core Payment Tests (DOKU)** | Checkout URL flow, VA routing, webhooks, reconciliation | 30/30 PASS | **PASS** |
+| **11. Mayar Adapter Tests** | Independent outbound settlement verification, edge-cases, concurrency | 27/27 PASS | **PASS** |
+| **12. API Hardening Tests** | Loopback enforcement, anti-spoofing, path bounds | 14/14 PASS | **PASS** |
+| **13. Deployment Safety Tests** | Shell syntax, dependency drift, manifest security | 11/11 PASS | **PASS** |
+| **14. VPS Isolated Rehearsal** | Extract in `/tmp/m27_rehearsal_extracted`, smoke check | Manifest verified (174/174), `/health` ok, `/ready` ready | **PASS** |
+| **15. Production Active Parity** | Symlink untouched, zero interruption | `/opt/biconnect/current` strictly remains M21.1 (`8b91e02`) | **PASS** |
+| **16. Database Migration Head** | Schema matches repository | Alembic revision `0014` (head) | **PASS** |
+| **17. Voucher Inventory Count** | Zero inventory mutation | 39 AVAILABLE, 1 QUARANTINED (`INV-388279CFE5E1`) | **PASS** |
+| **18. SQLite Permissions** | Worker user read/write access | `0660 biconnect:biconnect` on `whatsapp-transports.sqlite` | **PASS** |
+| **19. Forensic Safety** | Previous pilot DBs cannot replay | 0 process handles, isolated database paths, emergency stop present | **PASS** |
+| **20. Full Suite Test Count** | Zero errors, zero failures | 1,316 Backend (1,094 PASS, 222 SKIP) + 112 Frontend PASS | **PASS** |
 
 ---
 
