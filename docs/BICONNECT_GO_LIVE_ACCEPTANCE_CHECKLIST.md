@@ -1,12 +1,12 @@
 # BiConnect — Production Go-Live Acceptance Checklist (M27 Standard)
 
-**Document Version:** 2.1.0-M27  
+**Document Version:** 2.2.0-MASTER  
 **Date:** 2026-11-25  
 **Current Status:** `INTERNAL_ENGINEERING_COMPLETE — AWAITING_EXTERNAL_PARTNER_CLEARANCE`  
 **Target Production VPS:** `139.190.99.196`  
 **Current Running Release:** M21.1 (`8b91e02`)  
-**Verified Release Candidate:** `v2026.11.25-m27-20261125T070333Z-da9d69b6af` (`94c5458`)  
-**Archive SHA-256:** `4b0d898199e6b0127123fb88cd293c731a058c7306d13fa65b0e0530222bc1d9`  
+**Verified Release Candidate:** `v2026.11.25-m27-20261125T133817Z-883c5df827` (`cf5a7bb`)  
+**Archive SHA-256:** `1bdf6fe80306d99ff05aa5b42596971c42400e3cb84c2f33d5f0e44968631884`  
 
 ---
 
@@ -14,9 +14,9 @@
 
 | Checkpoint | Target State | Actual Verified State | Status |
 | :--- | :--- | :--- | :---: |
-| **01. Source Code Closure** | Git HEAD consistent, zero dirty files | `94c5458bcd78c2f1b02c1f05051ebba0036a9ebe` clean commit | **PASS** |
-| **02. Release Candidate Bundle** | Immutable TAR.GZ built & verified | `v2026.11.25-m27-20261125T070333Z-da9d69b6af.tar.gz` (SHA-256: `4b0d8981...`) | **PASS** |
-| **03. Manifest Integrity** | 174 files verified via SHA-256 | `verify_release_manifest.py` passed 174/174 files on VPS | **PASS** |
+| **01. Source Code Closure** | Git HEAD consistent, zero dirty files | `cf5a7bb42ff609c408b4a355203c3003935d0935` clean commit | **PASS** |
+| **02. Release Candidate Bundle** | Immutable TAR.GZ built & verified | `v2026.11.25-m27-20261125T133817Z-883c5df827.tar.gz` (SHA-256: `1bdf6fe...`) | **PASS** |
+| **03. Manifest Integrity** | 201 files verified via SHA-256 | Manifest verified 201/201 files in USTAR archive | **PASS** |
 | **04. Admin Dashboard Bundle** | Built freshly with Vite & minified | `admin-dashboard/dist/` generated, CSS 38kB, JS 358kB | **PASS** |
 | **05. Admin Unit Tests** | All format, device, contract tests pass | 38/38 PASS (150ms) | **PASS** |
 | **06. Admin TypeScript Check** | Zero type errors | `tsc --noEmit` clean (0 errors) | **PASS** |

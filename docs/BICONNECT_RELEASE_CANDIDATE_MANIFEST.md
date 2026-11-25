@@ -1,11 +1,12 @@
 # BiConnect — Consolidated Release Candidate Manifest (M27)
 
-**Document Version:** 1.1.0-M27  
-**Build Date:** 2026-11-25 14:03:33 WIB (2026-11-25T07:03:33Z)  
-**Status:** `RELEASE_CANDIDATE_BUILT — DEPLOYMENT_DEFERRED`  
-**Git HEAD:** `94c5458bcd78c2f1b02c1f05051ebba0036a9ebe`  
+**Document Version:** 2.0.0-M27  
+**Build Date:** 2026-11-25 20:38:17 WIB (2026-11-25T13:38:17Z)  
+**Status:** `CONSOLIDATED_RELEASE_CANDIDATE_BUILT — DEPLOYMENT_DEFERRED`  
+**Git HEAD:** `cf5a7bb42ff609c408b4a355203c3003935d0935`  
 **Active Baseline Production:** `v2026.11.23-m21.1-20261123T033835Z-efa96e8f4f` (`8b91e02`)  
 **Previous Replaced Candidates:**
+- `v2026.11.25-m27-20261125T070333Z-da9d69b6af` (M27 payment hardening)
 - `v2026.11.25-m27-20261125T035710Z-57099b763a` (M27 contract initial)
 - `v2026.11.25-m27-20261125T022215Z-09cb94fc6d` (M27 baseline)
 - `v2026.11.24-m26-20261124T055101Z-047e40bac5` (M26 candidate)
@@ -16,14 +17,14 @@
 
 | Attribute | Authoritative Value |
 | :--- | :--- |
-| **Release Tag** | `v2026.11.25-m27-20261125T070333Z-da9d69b6af` |
-| **Milestone** | M27 — Payment Settlement Security Gate & Release Hardening |
-| **Archive Relative Path** | [v2026.11.25-m27-20261125T070333Z-da9d69b6af.tar.gz](file:///c:/Users/CYBORG/BiConnect/backend/test-output/releases/v2026.11.25-m27-20261125T070333Z-da9d69b6af/v2026.11.25-m27-20261125T070333Z-da9d69b6af.tar.gz) |
-| **Archive SHA-256** | `4b0d898199e6b0127123fb88cd293c731a058c7306d13fa65b0e0530222bc1d9` |
-| **Source Digest (SHA-256)** | `da9d69b6af97b61f2f8457fb1a232230a108a7ea39158ea96c14ae62d7c2a71f` |
-| **Manifest Path** | [MANIFEST.json](file:///c:/Users/CYBORG/BiConnect/backend/test-output/releases/v2026.11.25-m27-20261125T070333Z-da9d69b6af/MANIFEST.json) |
-| **File Count** | 174 files (code, configs, migrations, admin static build, manifest) |
-| **Archive Size** | 612,924 bytes (~598 KB compressed) |
+| **Release Tag** | `v2026.11.25-m27-20261125T133817Z-883c5df827` |
+| **Milestone** | BICONNECT MASTER ULTIMATE EXECUTION — COMPLETE PRODUCT FINALIZATION |
+| **Archive Relative Path** | [v2026.11.25-m27-20261125T133817Z-883c5df827.tar.gz](file:///c:/Users/CYBORG/BiConnect/backend/test-output/releases/v2026.11.25-m27-20261125T133817Z-883c5df827/v2026.11.25-m27-20261125T133817Z-883c5df827.tar.gz) |
+| **Archive SHA-256** | `1bdf6fe80306d99ff05aa5b42596971c42400e3cb84c2f33d5f0e44968631884` |
+| **Source Digest (SHA-256)** | `883c5df82743818e388147d33b4dcaea4cf16ec1bfef5f7db4956cf99fffc5ae` |
+| **Manifest Path** | [MANIFEST.json](file:///c:/Users/CYBORG/BiConnect/backend/test-output/releases/v2026.11.25-m27-20261125T133817Z-883c5df827/MANIFEST.json) |
+| **File Count** | 201 files (complete runtime static import closure, alembic migrations, admin-dashboard dist, ops scripts) |
+| **Archive Size** | 632,580 bytes (~618 KB compressed) |
 | **Text Normalization** | Strict UNIX LF line endings across all text/code files |
 | **Timestamp Normalization** | Deterministic `mtime = 0` (epoch) |
 

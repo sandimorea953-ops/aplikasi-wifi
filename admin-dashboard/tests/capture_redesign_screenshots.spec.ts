@@ -116,7 +116,8 @@ test('capture redesign evidence screenshots across viewports', async ({ page }) 
 
   // 2. Desktop 1440px - Analisis Finansial
   await page.evaluate(() => { window.location.hash = '#financial_analysis' })
-  await expect(page.getByRole('heading', { name: 'Tabel Margin Unit & Biaya per GB (10 Paket BOT)' })).toBeVisible()
+  await page.getByRole('button', { name: 'Unit Economics (10 Paket)' }).click()
+  await expect(page.getByRole('heading', { name: 'Tabel Unit Economics & Margin Per Paket (10 Paket BOT Resmi)' })).toBeVisible()
   await page.screenshot({ path: path.join(screenshotsDir, 'redesign_financial_analysis_desktop_1440.png'), fullPage: true })
 
   // 3. Desktop 1440px - Pesanan
@@ -137,6 +138,7 @@ test('capture redesign evidence screenshots across viewports', async ({ page }) 
   // 6. Mobile 375px - Analisis Finansial
   await page.setViewportSize({ width: 375, height: 667 })
   await page.evaluate(() => { window.location.hash = '#financial_analysis' })
-  await expect(page.getByRole('heading', { name: 'Tabel Margin Unit & Biaya per GB (10 Paket BOT)' })).toBeVisible()
+  await page.getByRole('button', { name: 'Unit Economics (10 Paket)' }).click()
+  await expect(page.getByRole('heading', { name: 'Tabel Unit Economics & Margin Per Paket (10 Paket BOT Resmi)' })).toBeVisible()
   await page.screenshot({ path: path.join(screenshotsDir, 'redesign_financial_analysis_mobile_375.png'), fullPage: true })
 })
