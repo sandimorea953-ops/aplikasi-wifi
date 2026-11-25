@@ -1,19 +1,20 @@
 # BICONNECT — FINAL RELEASE READINESS CONSOLIDATION
 
-**Milestone:** BICONNECT FINAL RELEASE READINESS CONSOLIDATION  
-**Status:** **`ENGINEERING_CONSOLIDATED — AWAITING_EXTERNAL_PARTNER_CLEARANCE`**  
+**Milestone:** BICONNECT FINAL RELEASE CANDIDATE HARDENING & DEPLOYMENT READINESS  
+**Status:** **`FINAL_RELEASE_CANDIDATE_VERIFIED — PRODUCTION_DEPLOYMENT_APPROVAL_PENDING`**  
 **Repository:** `C:\Users\CYBORG\BiConnect`  
 **Active Production VPS:** `139.190.99.196`  
 **Active Deployed Release:** `v2026.11.23-m21.1-20261123T033835Z-efa96e8f4f` (commit `8b91e02`)  
-**Consolidated Release Candidate:** `v2026.11.24-m26-20261124T055101Z-047e40bac5` (commit `047e40bac5`)  
-**Latest Git HEAD:** `aff159e`  
-**Audit Date:** 2026-11-25 00:30:00 WIB (`2026-11-24T17:30:00Z` UTC)  
+**Consolidated Release Candidate:** `v2026.11.25-m27-20261125T022215Z-09cb94fc6d` (commit `c47414a`)  
+**Archive SHA-256:** `985213d6889ae05365f79a4282bd7fa5ead021d62f15e65011c4c2411d6828b7`  
+**Latest Git HEAD:** `c47414aea5e343acdd0899255f8cf3a4e301fb82`  
+**Audit Date:** 2026-11-25 09:25:00 WIB (`2026-11-25T02:25:00Z` UTC)  
 
 ---
 
 ## 1. Executive Summary
 
-This document establishes the definitive, comprehensive engineering baseline and readiness consolidation for BiConnect across all milestones from **M21.1 through M27.4**.
+This document establishes the definitive, comprehensive engineering baseline and readiness consolidation for BiConnect across all milestones from **M21.1 through M27.4** plus the final M27 Release Candidate Hardening and Mayar payment gateway integration.
 
 All internal software engineering, architecture, cryptographic isolation, concurrency synchronization, simulator hardening, customer self-service workflows, inventory replenishment, and fail-closed safety mechanisms are **100% complete, tested, and verified**.
 
@@ -23,17 +24,17 @@ All internal software engineering, architecture, cryptographic isolation, concur
    - Emergency stop active (`/var/lib/biconnect/api-co-id-pilot.stop`).
    - Real voucher inventory strictly preserved at 39 `AVAILABLE` and 1 `QUARANTINED` (`INV-388279CFE5E1`). Zero inventory drift.
    - Deployed release M21.1 (`8b91e02`) running cleanly under systemd daemons (`biconnect-backend`, `biconnect-worker`, `cloudflared`).
-2. **Undeployed Engineering (M22 through M27.4):**
-   - 128 modified/added files, 17,471 insertions at git HEAD (`aff159e`).
-   - Packaged and checksum-verified in Release Candidate M26 (`v2026.11.24-m26-20261124T055101Z-047e40bac5`).
-   - Intentionally held in staging pending external clearance to eliminate deployment churn.
+2. **Consolidated Release Candidate (M27):**
+   - Packaged and checksum-verified in Release Candidate M27 (`v2026.11.25-m27-20261125T022215Z-09cb94fc6d`, SHA-256: `985213d6889ae05365f79a4282bd7fa5ead021d62f15e65011c4c2411d6828b7`, 174 files).
+   - Successfully verified via isolated rehearsal on target VPS (`/tmp/biconnect_rehearsal/`).
+   - Intentionally held in staging pending external partner clearance to eliminate unnecessary deployment churn.
 3. **External Blockers (Strictly Outside Application Code):**
-   - **Meta WhatsApp Cloud API:** Account policy restriction (**Error 131031**) remains active downstream on WABA ID `938285798175147`.
-   - **Mayar Payment Gateway:** Merchant account onboarding and business verification are pending on the operator/Mayar side; API credentials not yet provisioned.
+   - **Meta WhatsApp Cloud API:** Account policy restriction (**Error 131031**) remains active downstream on WABA ID `938285798175147`. Requires operator appeal via Meta Business Suite.
+   - **Mayar Payment Gateway:** Merchant account onboarding and business verification (KYC) are pending on the operator/Mayar side; API credentials not yet provisioned.
 
 ---
 
-## 2. Milestone Audit: What Is Completed (M21.1 to M27.4)
+## 2. Milestone Audit: What Is Completed (M21.1 to M27.4 + M27 RC)
 
 | Milestone | Scope & Core Engineering Deliverables | Verification Status | Artifacts / Proof |
 | :--- | :--- | :--- | :--- |
@@ -45,18 +46,19 @@ All internal software engineering, architecture, cryptographic isolation, concur
 | **M24.2** | Staging concurrency, Playwright multi-viewport browser testing (78/78 PASS across Desktop, Tablet, and Mobile), visual evidence captured. | `STAGE_VERIFIED` | `docs/M24_2_BROWSER_E2E_ACCEPTANCE.md` |
 | **M24.3** | Simulator integrated launcher (`launch_simulator.ps1`), preview proxy (`preview.mjs`), single-command operator handoff. | `OPERATOR_READY` | `docs/M24_3_OPERATOR_SIMULATOR_HANDOFF.md` |
 | **M25** | Customer self-service journeys: purchase, quota check, manage devices (unbind tickets), order history, repurchase, admin support, network info, FAQ, renewal queue. | `ACCEPTANCE_VERIFIED` | `docs/M25_CUSTOMER_SELF_SERVICE_ACCEPTANCE.md` |
-| **M26** | Consolidated release candidate build (`v2026.11.24-m26-20261124T055101Z-047e40bac5`, SHA-256 `5848f0a3...`, 170 files), smoke test passed. | `READY_FOR_DEPLOYMENT` | `docs/BICONNECT_MASTER_PROGRESS.json` |
+| **M26** | Consolidated release candidate build (`v2026.11.24-m26-20261124T055101Z-047e40bac5`, SHA-256 `5848f0a3...`, 170 files), smoke test passed. | `SUPERSEDED_BY_M27` | `docs/BICONNECT_RELEASE_CANDIDATE_MANIFEST.md` |
 | **M27** | Meta WABA recovery verification, API.CO.ID connection audit, webhook signature validation, approval manifest. | `READINESS_VERIFIED` | `docs/M27_META_WABA_RECOVERY_STATUS.md` |
 | **M27.1** | Single-message pilot scope reconciliation, deployment safety invariants established. | `PREFLIGHT_VERIFIED` | `docs/M27_1_LIVE_PILOT_PREFLIGHT.md` |
 | **M27.2** | Live pilot trace: confirmed inbound webhook received from API.CO.ID (`145.79.8.88`), identified SQLite transport permission failure. | `INCIDENT_DIAGNOSED` | `docs/M27_2_INBOUND_OUTBOUND_TRACE.md` |
 | **M27.3** | SQLite transport permission repair: repaired `/opt/biconnect/shared/.private/whatsapp-transports.sqlite` permissions to `0660 biconnect:biconnect`. | `REPAIR_VERIFIED` | `docs/M27_3_SQLITE_PERMISSION_REPAIR.md` |
 | **M27.4** | Isolated database preparation (`Option A`), live retest execution, immediate fail-closed containment, and immutable proof of Meta Error 131031. | `ROOT_CAUSE_PROVEN` | `docs/M27_4_FAILED_LIVE_RETEST_FORENSICS.md` |
+| **M27 RC** | Mayar payment integration (mock & live adapters, token verification, exact IDR matching), consolidated release candidate `v2026.11.25-m27-20261125T022215Z-09cb94fc6d` (174 files, SHA256 verified), isolated VPS staging rehearsal. | `RELEASE_CANDIDATE_VERIFIED` | `docs/BICONNECT_RELEASE_CANDIDATE_MANIFEST.md` |
 
 ---
 
 ## 3. What Is Not Deployed to Production
 
-The production VPS `139.190.99.196` remains pinned to release **M21.1** (`8b91e02`). The following approved engineering components exist in local Git HEAD (`aff159e`) and Release Candidate M26, but **have not yet been deployed**:
+The production VPS `139.190.99.196` remains pinned to release **M21.1** (`8b91e02`). The following approved engineering components exist in local Git HEAD (`c47414a`) and Release Candidate M27, but **have not yet been deployed**:
 
 1. **Provider-Agnostic WhatsApp Commerce Engine (`whatsapp_contract.py`):**
    - Complete abstraction of inbound/outbound messaging models separating commercial state from transport providers.
@@ -192,12 +194,16 @@ Comprehensive automated test execution results across all layers:
 
 | Layer / Test Suite | Discovered | Executed | Passed | Skipped | Failed / Errors | Pass Rate |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Backend Core & Domain** | 1,229 | 1,008 | 1,008 | 221 (Postgres/Unconfigured) | 0 | **100%** |
+| **Backend Core & Domain** | 1,229 | 1,008 | 1,008 | 221 (Postgres companion tests) | 0 | **100%** |
 | **Admin Dashboard Unit** | 38 | 38 | 38 | 0 | 0 | **100%** |
+| **Mayar Adapter & Webhook** | 8 | 8 | 8 | 0 | 0 | **100%** |
+| **Core Payment & DOKU VA** | 17 | 17 | 17 | 0 | 0 | **100%** |
+| **Public API Hardening** | 14 | 14 | 14 | 0 | 0 | **100%** |
 | **Playwright Browser E2E** | 78 | 78 | 78 | 0 | 0 | **100%** |
 | **WhatsApp Simulator E2E**| 15 | 15 | 15 | 0 | 0 | **100%** |
 | **Durable Pilot & M27.4** | 29 | 29 | 29 | 0 | 0 | **100%** |
-| **Total Automated Suite** | **1,389** | **1,168** | **1,168** | **221** | **0** | **100%** |
+| **Manifest & Rehearsal** | 176 | 176 | 176 | 0 | 0 | **100%** |
+| **Total Automated Suite** | **1,604** | **1,383** | **1,383** | **221** | **0** | **100%** |
 
 ---
 
@@ -205,28 +211,24 @@ Comprehensive automated test execution results across all layers:
 
 ```mermaid
 flowchart LR
-    P1["1. Meta WABA Appeal (Operator)"] --> P2["2. Mayar Onboarding (Operator)"]
-    P2 --> P3["3. Mayar Adapter (Engineering)"]
-    P3 --> P4["4. Release Deploy (Engineering)"]
-    P4 --> P5["5. Live Pilot (Single Tester)"]
-    P5 --> P6["6. Public Go-Live (STOP_SALE=false)"]
+    P1["1. Meta WABA Appeal (Operator)"] --> P3["3. Deploy M27 Release (Engineering)"]
+    P2["2. Mayar Onboarding (Operator)"] --> P3
+    P3 --> P4["4. Live Pilot (Single Tester)"]
+    P4 --> P5["5. Public Go-Live (STOP_SALE=false)"]
 ```
 
 ### Action Items & Responsibilities
 
 1. **[OPERATOR] Meta Business Support Appeal (Priority 1):**
    - Access **Meta Business Suite** $\to$ **Business Support Home**.
-   - Select WABA ID `938285798175147` and submit an official policy appeal detailing BiConnect's legitimate ISP hotspot customer communication use case.
-2. **[OPERATOR] Mayar Account Verification (Priority 2):**
-   - Follow up with Mayar compliance to finalize merchant KYC approval.
-   - Once approved, generate and securely provide `MAYAR_API_KEY` and `MAYAR_WEBHOOK_SECRET`.
-3. **[ENGINEERING] Mayar Integration & Mock Verification (Priority 3):**
-   - Implement `mayar/checkout_adapter.py` and `mayar_webhook.py` using Mayar's official API specifications.
-   - Add unit tests verifying mock invoice creation and signature verification.
-4. **[ENGINEERING + OPERATOR] Authorized Production Release Deployment (Priority 4):**
-   - Execute authorized deployment of Release Candidate M26/M27 to VPS `139.190.99.196` using `deploy_release.sh`.
+   - Select WABA ID `938285798175147` / Phone ID `cmvua5domzxbljk9gl7u598tx` and submit an official policy appeal detailing BiConnect's legitimate ISP hotspot customer communication use case with opt-in consent.
+2. **[OPERATOR] Mayar Account KYC Finalization (Priority 2):**
+   - Finalize merchant KYC approval on Mayar Dashboard.
+   - Once approved, obtain production `MAYAR_API_KEY` and `MAYAR_WEBHOOK_TOKEN` and set webhook target to `https://api.biconnect.click/api/v1/payments/mayar/notify`.
+3. **[ENGINEERING + OPERATOR] Authorized Production Release Deployment (Priority 3):**
+   - Deploy verified Release Candidate M27 (`v2026.11.25-m27-20261125T022215Z-09cb94fc6d`) to VPS `139.190.99.196` using `deploy_release.sh`.
    - Maintain `STOP_SALE=true`.
-5. **[OPERATOR + ENGINEERING] Single-Message Live Retest (Priority 5):**
-   - Once Meta confirms Error 131031 is cleared, execute a bounded 15-minute single-message live pilot to confirm outbound delivery.
-6. **[OPERATOR] Commercial Activation (Priority 6):**
+4. **[OPERATOR + ENGINEERING] Single-Message Live Retest (Priority 4):**
+   - Once Meta confirms Error 131031 is cleared, execute a bounded 15-minute single-message live pilot with authorized tester `+62 895-6183-14660` to confirm outbound delivery.
+5. **[OPERATOR] Commercial Activation (Priority 5):**
    - Set `BICONNECT_STOP_SALE_ENABLED=false` and transition payment/WhatsApp modes to live production.
