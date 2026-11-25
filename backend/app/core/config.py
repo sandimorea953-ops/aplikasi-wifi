@@ -189,6 +189,28 @@ class Settings(BaseSettings):
     doku_production_enabled: bool = False
     doku_production_base_url: str = "https://api.doku.com"
 
+    # Mayar Payment Gateway Integration
+    mayar_enabled: bool = Field(
+        default=False,
+        validation_alias=AliasChoices("BICONNECT_MAYAR_ENABLED", "MAYAR_ENABLED", "mayar_enabled"),
+    )
+    mayar_mode: Literal["sandbox", "production", "mock"] = Field(
+        default="sandbox",
+        validation_alias=AliasChoices("BICONNECT_MAYAR_MODE", "MAYAR_MODE", "mayar_mode"),
+    )
+    mayar_api_key: SecretStr | None = Field(
+        default=None,
+        validation_alias=AliasChoices("BICONNECT_MAYAR_API_KEY", "MAYAR_API_KEY", "mayar_api_key"),
+    )
+    mayar_webhook_token: SecretStr | None = Field(
+        default=None,
+        validation_alias=AliasChoices("BICONNECT_MAYAR_WEBHOOK_TOKEN", "MAYAR_WEBHOOK_TOKEN", "mayar_webhook_token"),
+    )
+    mayar_redirect_url: str | None = Field(
+        default="https://wifi.biconnect.id/payment-finish",
+        validation_alias=AliasChoices("BICONNECT_MAYAR_REDIRECT_URL", "MAYAR_REDIRECT_URL", "mayar_redirect_url"),
+    )
+
     # SQLite Vault & Encryption Hardening
     vault_db_path: str | None = None
     sqlite_busy_timeout_ms: int = Field(default=10000, ge=1000, le=60000)

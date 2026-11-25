@@ -1,0 +1,266 @@
+"""Unit and Integration Tests for Mayar Payment Adapter and Webhook Handler."""
+from __future__ import annotations
+
+from dataclasses import replace
+from decimal import Decimal
+import json
+from pathlib import Path
+import sys
+import unittest
+from unittest import mock
+
+from fastapi.testclient import TestClient
+import httpx
+from pydantic import SecretStr
+
+BACKEND = Path(__file__).resolve().parents[1]
+if str(BACKEND) not in sys.path:
+    sys.path.insert(0, str(BACKEND))
+
+from app.core.config import Settings
+from app.domain.customer_store import CustomerDataStore
+from app.domain.order_snapshot import OrderSnapshot, OrderStatus, PaymentStatus
+from app.domain.packages import get_package_by_code
+from app.integrations.doku.base import PaymentMethod, PaymentResult
+from app.integrations.mayar.adapter import MayarCheckoutAdapter
+from app.main import create_app
+
+
+class MayarAdapterTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.test_dir = Path(__file__).resolve().parent / "test_scratch_mayar"
+        self.test_dir.mkdir(parents=True, exist_ok=True)
+        self.db_path = self.test_dir / "mayar_test_vault.sqlite"
+        if self.db_path.exists():
+            self.db_path.unlink()
+        self.store = CustomerDataStore(db_path=self.db_path)
+        self.pkg = get_package_by_code("8JAM_2GB")
+
+    def tearDown(self) -> None:
+        if self.db_path.exists():
+            self.db_path.unlink()
+        if self.test_dir.exists():
+            import shutil
+            shutil.rmtree(self.test_dir, ignore_errors=True)
+
+    def make_order(self, order_id: str = "ORD-TEST-MAYAR-01", amount: int = 6000, status: OrderStatus = OrderStatus.WAITING_PAYMENT) -> OrderSnapshot:
+        base = OrderSnapshot.from_package(self.pkg, "6281234567890", order_id)
+        if amount != base.price_idr:
+            base = OrderSnapshot(
+                order_id=base.order_id,
+                customer_phone=base.customer_phone,
+                package_code=base.package_code,
+                package_name=base.package_name,
+                quota_mb=base.quota_mb,
+                quota_bytes=base.quota_bytes,
+                duration_minutes=base.duration_minutes,
+                duration_seconds=base.duration_seconds,
+                price_idr=amount,
+                max_devices=base.max_devices,
+                speed_mbps=base.speed_mbps,
+                ruijie_profile_id=base.ruijie_profile_id,
+                payment_status=PaymentStatus.UNPAID,
+                order_status=status,
+                payment_method=PaymentMethod.MAYAR.value,
+            )
+        else:
+            base = base.with_status(status, PaymentStatus.UNPAID).with_payment(PaymentMethod.MAYAR.value)
+        return base
+
+    def test_mayar_disabled_by_default(self) -> None:
+        settings = Settings(_env_file=None, mayar_enabled=False)
+        adapter = MayarCheckoutAdapter(settings)
+        self.assertFalse(adapter.is_enabled())
+
+        order = self.make_order()
+        result = adapter.create_payment(order, "6281234567890")
+        self.assertFalse(result.success)
+        self.assertIn("dinonaktifkan", result.error_message or "")
+
+    def test_mayar_mock_payment_creation(self) -> None:
+        settings = Settings(_env_file=None, mayar_enabled=True, mayar_mode="mock")
+        adapter = MayarCheckoutAdapter(settings)
+        self.assertTrue(adapter.is_enabled())
+
+        order = self.make_order()
+        result = adapter.create_payment(order, "6281234567890")
+        self.assertTrue(result.success)
+        self.assertEqual(result.payment_method, PaymentMethod.MAYAR)
+        self.assertTrue(result.payment_url.startswith("https://checkout.mayar.mock/"))
+        self.assertTrue(result.payment_reference.startswith("inv_mock_"))
+
+    def test_mayar_idempotent_url_reuse(self) -> None:
+        settings = Settings(_env_file=None, mayar_enabled=True, mayar_mode="mock")
+        adapter = MayarCheckoutAdapter(settings)
+
+        existing_url = "https://checkout.mayar.mock/inv_cached_12345"
+        order = replace(self.make_order(), payment_url=existing_url, payment_reference="inv_cached_12345")
+        result = adapter.create_payment(order, "6281234567890")
+        self.assertTrue(result.success)
+        self.assertEqual(result.payment_url, existing_url)
+        self.assertEqual(result.payment_reference, "inv_cached_12345")
+        self.assertTrue(result.raw_response.get("idempotent_reused"))
+
+    def test_mayar_real_http_invocation(self) -> None:
+        settings = Settings(
+            _env_file=None,
+            mayar_enabled=True,
+            mayar_mode="sandbox",
+            mayar_api_key=SecretStr("mock_sec_key_12345678"),
+            mayar_redirect_url="https://wifi.biconnect.id/finish",
+        )
+        adapter = MayarCheckoutAdapter(settings)
+
+        order = self.make_order()
+
+        mock_resp = httpx.Response(
+            200,
+            json={
+                "statusCode": 200,
+                "data": {
+                    "id": "inv_mayar_official_999",
+                    "link": "https://pub-sandbox.mayar.club/inv_mayar_official_999",
+                },
+            },
+            request=httpx.Request("POST", "https://api.mayar.io/hl/v2/invoice/create"),
+        )
+
+        with mock.patch("httpx.Client.post", return_value=mock_resp) as mock_post:
+            result = adapter.create_payment(order, "6281234567890")
+            self.assertTrue(result.success)
+            self.assertEqual(result.payment_url, "https://pub-sandbox.mayar.club/inv_mayar_official_999")
+            self.assertEqual(result.payment_reference, "inv_mayar_official_999")
+            mock_post.assert_called_once()
+            args, kwargs = mock_post.call_args
+            self.assertIn("https://api.mayar.io/hl/v2/invoice/create", args[0])
+            self.assertIn("Bearer mock_sec_key_12345678", kwargs["headers"]["Authorization"])
+            self.assertEqual(kwargs["json"]["amount"], 6000)
+            self.assertEqual(kwargs["json"]["extraData"]["order_id"], order.order_id)
+
+    def test_mayar_status_inquiry(self) -> None:
+        settings = Settings(_env_file=None, mayar_enabled=True, mayar_mode="mock")
+        adapter = MayarCheckoutAdapter(settings)
+        order = self.make_order()
+        status_res = adapter.check_status(order, "inv_mock_123")
+        self.assertEqual(status_res.order_id, order.order_id)
+        self.assertFalse(status_res.is_paid)
+
+    def test_mayar_token_verification(self) -> None:
+        token = "secret_webhook_token_12345678"
+        settings = Settings(_env_file=None, mayar_webhook_token=SecretStr(token))
+        adapter = MayarCheckoutAdapter(settings)
+
+        self.assertTrue(adapter.verify_notification(b"{}", {"x-mayar-token": token}, "/notify"))
+        self.assertTrue(adapter.verify_notification(b"{}", {"authorization": f"Bearer {token}"}, "/notify"))
+        self.assertFalse(adapter.verify_notification(b"{}", {"x-mayar-token": "wrong_token"}, "/notify"))
+        self.assertFalse(adapter.verify_notification(b"{}", {}, "/notify"))
+
+    def test_mayar_webhook_payment_fulfillment(self) -> None:
+        token = "secret_mayar_tok_20261125_ok"
+        settings = Settings(
+            _env_file=None,
+            environment="test",
+            mayar_enabled=True,
+            mayar_webhook_token=SecretStr(token),
+            vault_db_path=str(self.db_path),
+        )
+        app = create_app(settings)
+        client = TestClient(app)
+
+        order = self.make_order("ORD-MAYAR-UAT-01", 6000)
+        self.store.save_order(order)
+
+        payload = {
+            "event": "payment.received",
+            "data": {
+                "id": "inv_test_uat_01",
+                "status": "PAID",
+                "amount": 6000,
+                "currency": "IDR",
+                "extraData": {
+                    "order_id": order.order_id,
+                },
+            },
+        }
+
+        # 1. Invalid Token -> 403 Forbidden
+        bad_res = client.post(
+            "/api/v1/payments/mayar/notify",
+            json=payload,
+            headers={"x-mayar-token": "invalid_token"},
+        )
+        self.assertEqual(bad_res.status_code, 403)
+
+        # 2. Valid Token -> 200 OK & Voucher Allocated
+        good_res = client.post(
+            "/api/v1/payments/mayar/notify",
+            json=payload,
+            headers={"x-mayar-token": token},
+        )
+        self.assertEqual(good_res.status_code, 200)
+        data = good_res.json()
+        self.assertEqual(data["status"], "SUCCESS")
+        self.assertEqual(data["order_id"], order.order_id)
+
+        # Verify order in store is now PAID & FULFILLED
+        updated_order = self.store.get_order(order.order_id)
+        self.assertIsNotNone(updated_order)
+        self.assertEqual(updated_order.payment_status, PaymentStatus.PAID)
+        self.assertEqual(updated_order.order_status, OrderStatus.FULFILLED)
+        voucher = self.store.get_voucher_by_order_id(order.order_id)
+        self.assertIsNotNone(voucher)
+        self.assertTrue(voucher.code)
+
+        # 3. Idempotent Retry -> 200 OK without re-fulfillment
+        retry_res = client.post(
+            "/api/v1/payments/mayar/notify",
+            json=payload,
+            headers={"x-mayar-token": token},
+        )
+        self.assertEqual(retry_res.status_code, 200)
+        self.assertEqual(retry_res.json()["message"], "Already processed")
+
+    def test_mayar_webhook_amount_mismatch_rejects(self) -> None:
+        token = "secret_mayar_tok_20261125_ok"
+        settings = Settings(
+            _env_file=None,
+            environment="test",
+            mayar_enabled=True,
+            mayar_webhook_token=SecretStr(token),
+            vault_db_path=str(self.db_path),
+        )
+        app = create_app(settings)
+        client = TestClient(app)
+
+        order = self.make_order("ORD-MAYAR-MISMATCH-01", 6000)
+        self.store.save_order(order)
+
+        # Send Rp5.000 instead of Rp6.000
+        payload = {
+            "event": "payment.received",
+            "data": {
+                "id": "inv_test_mismatch",
+                "status": "PAID",
+                "amount": 5000,
+                "currency": "IDR",
+                "extraData": {
+                    "order_id": order.order_id,
+                },
+            },
+        }
+
+        res = client.post(
+            "/api/v1/payments/mayar/notify",
+            json=payload,
+            headers={"x-mayar-token": token},
+        )
+        self.assertEqual(res.status_code, 409)
+
+        # Order must be transitioned to FULFILLMENT_MISMATCH
+        updated_order = self.store.get_order(order.order_id)
+        self.assertEqual(updated_order.order_status, OrderStatus.FULFILLMENT_MISMATCH)
+        self.assertEqual(updated_order.payment_status, PaymentStatus.FAILED)
+
+
+if __name__ == "__main__":
+    unittest.main()

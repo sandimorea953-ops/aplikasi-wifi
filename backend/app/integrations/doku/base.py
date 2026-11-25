@@ -23,6 +23,7 @@ class PaymentMethod(str, Enum):
     BJB_VA = "BJB_VA"
     PAYCHAT = "PAYCHAT"
     MOCK = "MOCK"
+    MAYAR = "MAYAR"
 
 
 @dataclass(frozen=True)

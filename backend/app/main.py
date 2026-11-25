@@ -71,6 +71,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     from app.api.doku_webhook import router as doku_webhook_router
     doku.include_router(doku_webhook_router)
     application.include_router(doku_webhook_router, include_in_schema=False)
+    from app.api.mayar_webhook import router as mayar_webhook_router
+    application.include_router(mayar_webhook_router, include_in_schema=False)
     application.mount("/doku", doku)
     ruijie = FastAPI(title="BiConnect Ruijie mock vouchers - no active hotspot access", version="0.1.0", docs_url=docs_path, redoc_url=redoc_path, openapi_url=openapi_path)
     ruijie.state = application.state
