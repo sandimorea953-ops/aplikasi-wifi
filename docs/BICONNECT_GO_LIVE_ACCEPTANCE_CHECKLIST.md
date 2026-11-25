@@ -1,11 +1,12 @@
 # BiConnect — Production Go-Live Acceptance Checklist (M27 Standard)
 
-**Document Version:** 2.0.0-M27  
+**Document Version:** 2.1.0-M27  
 **Date:** 2026-11-25  
 **Current Status:** `INTERNAL_ENGINEERING_COMPLETE — AWAITING_EXTERNAL_PARTNER_CLEARANCE`  
 **Target Production VPS:** `139.190.99.196`  
 **Current Running Release:** M21.1 (`8b91e02`)  
-**Verified Release Candidate:** `v2026.11.25-m27-20261125T022215Z-09cb94fc6d` (`c47414a`)  
+**Verified Release Candidate:** `v2026.11.25-m27-20261125T070333Z-da9d69b6af` (`94c5458`)  
+**Archive SHA-256:** `4b0d898199e6b0127123fb88cd293c731a058c7306d13fa65b0e0530222bc1d9`  
 
 ---
 
@@ -13,21 +14,23 @@
 
 | Checkpoint | Target State | Actual Verified State | Status |
 | :--- | :--- | :--- | :---: |
-| **01. Source Code Closure** | Git HEAD consistent, zero dirty files | `c47414a` clean commit | **PASS** |
-| **02. Release Candidate Bundle** | Immutable TAR.GZ built & verified | `v2026.11.25-m27-20261125T022215Z-09cb94fc6d.tar.gz` (SHA256 verified) | **PASS** |
-| **03. Manifest Integrity** | 174 files verified via SHA-256 | `verify_release_manifest.py` passed 174/174 files | **PASS** |
+| **01. Source Code Closure** | Git HEAD consistent, zero dirty files | `94c5458bcd78c2f1b02c1f05051ebba0036a9ebe` clean commit | **PASS** |
+| **02. Release Candidate Bundle** | Immutable TAR.GZ built & verified | `v2026.11.25-m27-20261125T070333Z-da9d69b6af.tar.gz` (SHA-256: `4b0d8981...`) | **PASS** |
+| **03. Manifest Integrity** | 174 files verified via SHA-256 | `verify_release_manifest.py` passed 174/174 files on VPS | **PASS** |
 | **04. Admin Dashboard Bundle** | Built freshly with Vite & minified | `admin-dashboard/dist/` generated, CSS 38kB, JS 358kB | **PASS** |
 | **05. Admin Unit Tests** | All format, device, contract tests pass | 38/38 PASS (150ms) | **PASS** |
 | **06. Admin TypeScript Check** | Zero type errors | `tsc --noEmit` clean (0 errors) | **PASS** |
-| **07. Core Payment Tests** | DOKU Checkout, VA routing, exact amounts | 17/17 PASS | **PASS** |
-| **08. Mayar Adapter Tests** | Mock creation, real HTTP, token check, fulfillment | 8/8 PASS | **PASS** |
+| **07. Core Payment Tests (DOKU)** | Checkout URL flow, VA routing, webhooks, reconciliation | 30/30 PASS | **PASS** |
+| **08. Mayar Adapter Tests** | Independent outbound settlement verification, edge-cases, concurrency | 27/27 PASS | **PASS** |
 | **09. API Hardening Tests** | Loopback enforcement, anti-spoofing, path bounds | 14/14 PASS | **PASS** |
-| **10. VPS Isolated Rehearsal** | Extract in `/tmp/biconnect_rehearsal`, smoke check | Manifest verified, `/health` ok, `/ready` ready | **PASS** |
-| **11. Production Active Parity** | Symlink untouched, zero interruption | `/opt/biconnect/current` remains M21.1 | **PASS** |
-| **12. Database Migration Head** | Schema matches repository | Alembic revision `0014` (head) | **PASS** |
-| **13. Voucher Inventory Count** | Zero inventory mutation | 39 AVAILABLE, 1 QUARANTINED (`INV-388279CFE5E1`) | **PASS** |
-| **14. SQLite Permissions** | Worker user read/write access | `0660 biconnect:biconnect` on `whatsapp-transports.sqlite` | **PASS** |
-| **15. Forensic Safety** | Previous pilot DBs cannot replay | 0 process handles, isolated database paths | **PASS** |
+| **10. Deployment Safety Tests** | Shell syntax, dependency drift, manifest security | 11/11 PASS | **PASS** |
+| **11. VPS Isolated Rehearsal** | Extract in `/tmp/m27_rehearsal_extracted`, smoke check | Manifest verified (174/174), `/health` ok, `/ready` ready | **PASS** |
+| **12. Production Active Parity** | Symlink untouched, zero interruption | `/opt/biconnect/current` strictly remains M21.1 (`8b91e02`) | **PASS** |
+| **13. Database Migration Head** | Schema matches repository | Alembic revision `0014` (head) | **PASS** |
+| **14. Voucher Inventory Count** | Zero inventory mutation | 39 AVAILABLE, 1 QUARANTINED (`INV-388279CFE5E1`) | **PASS** |
+| **15. SQLite Permissions** | Worker user read/write access | `0660 biconnect:biconnect` on `whatsapp-transports.sqlite` | **PASS** |
+| **16. Forensic Safety** | Previous pilot DBs cannot replay | 0 process handles, isolated database paths, emergency stop present | **PASS** |
+| **17. Full Suite Test Count** | Zero errors, zero failures | 1,316 Discovered: 1,094 PASS, 222 SKIP, 0 FAIL, 0 ERROR | **PASS** |
 
 ---
 
@@ -48,15 +51,15 @@ All internal software engineering work is complete. The system cannot initiate l
   4. Wait for Meta SRE/Support clearance confirming account status is `APPROVED` / `CONNECTED`.
 
 ### Blocker 2: Mayar Payment Gateway Merchant Account Verification
-- **Current Status:** Integration adapter and webhook verification are built and tested. Live API key is awaiting operator merchant approval.
+- **Current Status:** Outbound independent settlement verification engine and webhook handler are built and 100% verified against official Mayar API v2 specifications. Live API key is awaiting operator merchant approval.
 - **Target Identifiers:**
-  - Production Endpoint: `https://api.mayar.id/hl/v2/invoice/create`
-  - Sandbox Endpoint: `https://api.mayar.io/hl/v2/invoice/create`
+  - Production Endpoint: `https://api.mayar.id/hl/v2/invoices/create`
+  - Sandbox Endpoint: `https://api.mayar.io/hl/v2/invoices/create`
 - **Required Operator Action:**
   1. Complete merchant identity verification (KYC) on the Mayar Merchant Dashboard (`https://dashboard.mayar.id`).
   2. Obtain live `MAYAR_API_KEY` and `MAYAR_WEBHOOK_TOKEN`.
   3. Configure webhook URL in Mayar Dashboard to:
-     `https://api.biconnect.click/api/v1/payments/mayar/notify`
+     `https://api.biconnect.click/api/v1/payments/mayar/notify?token=<MAYAR_WEBHOOK_TOKEN>`
   4. Populate production secrets into `/opt/biconnect/shared/.env`.
 
 ---
