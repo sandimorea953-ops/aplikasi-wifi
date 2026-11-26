@@ -38,13 +38,13 @@ export const AUTHORITATIVE_BOT_CATALOG: PackageEco[] = [
   {
     code: 'BOT_30HARI_150GB_1HP',
     name: '150 GB · 1 HP · 30 Hari',
-    price: 35000,
+    price: 135000,
     quotaGb: 150,
     durationHours: 720,
     speedMbps: 5,
     maxDevices: 1,
-    isPromoTariff: true,
-    promoNote: 'Tarif Komunitas / Promo Operator M20.2 (Benchmark Sensitivitas: Rp 135.000 / Rp 150.000)',
+    isPromoTariff: false,
+    promoNote: 'Tarif Resmi Operator (Benchmark 150 GB: Rp 135.000 / 1 HP, Rp 150.000 / 2 HP)',
   },
   { code: 'BOT_2AKUN_150GB', name: '150 GB · 2 HP · 30 Hari (Shared)', price: 150000, quotaGb: 150, durationHours: 720, speedMbps: 5, maxDevices: 2 },
   { code: 'BOT_3AKUN_200GB', name: '200 GB · 3 HP · 30 Hari (Shared)', price: 200000, quotaGb: 200, durationHours: 720, speedMbps: 5, maxDevices: 3 },
@@ -55,7 +55,7 @@ export function FinancialAnalysis() {
   const [fixedCostInput, setFixedCostInput] = useState<number>(2500000) // Default: Rp 2.500.000 / bln (Starlink + Listrik)
   const [estGbCostInput, setEstGbCostInput] = useState<number>(300) // Default: Rp 300 / GB variable
   const [selectedGateway, setSelectedGateway] = useState<'DOKU' | 'MAYAR' | 'MIDTRANS'>('DOKU')
-  const [promo150GbPrice, setPromo150GbPrice] = useState<number>(35000) // Authorized M20.2 runtime price: Rp 35.000
+  const [promo150GbPrice, setPromo150GbPrice] = useState<number>(135000) // Authoritative M27 Operator runtime price: Rp 135.000
 
   const fixedCostInputId = useId()
   const estGbCostInputId = useId()
@@ -334,11 +334,11 @@ export function FinancialAnalysis() {
                 </tr>
                 <tr>
                   <td><strong>Tarif BOT_30HARI_150GB_1HP</strong></td>
-                  <td>Rp 35.000 (Authorized M20.2)</td>
+                  <td>Rp 135.000 (Authoritative M27 Operator Correction)</td>
                   <td><span className="badge badge-configured">CONFIGURED</span></td>
                   <td>
-                    Otorisasi perubahan harga M20.2 (commit <code>121dcb8</code>). Pemodelan standar benchmark
-                    (Rp 135.000 / Rp 150.000) dapat disimulasikan pada tab simulasi.
+                    Otorisasi definitif operator M27 (Rp 135.000 menggantikan tarif promo M20.2 Rp 35.000). Pemodelan
+                    sensitivitas dapat disimulasikan pada tab simulasi.
                   </td>
                 </tr>
                 <tr>
@@ -503,7 +503,7 @@ export function FinancialAnalysis() {
                 </tr>
               </thead>
               <tbody>
-                {[5000, 10000, 20000, 30000, 35000, 50000, 80000, 100000, 150000, 200000].map((nominal) => {
+                {[5000, 10000, 20000, 30000, 50000, 80000, 100000, 135000, 150000, 200000].map((nominal) => {
                   const dokuFee = Math.round(nominal * 0.007)
                   const mayarFee = Math.round(nominal * 0.015 + 1500)
                   const diff = mayarFee - dokuFee
@@ -521,7 +521,7 @@ export function FinancialAnalysis() {
                         + {rupiah(diff)} ({((diff / nominal) * 100).toFixed(1)}% lebih tinggi di Mayar)
                       </td>
                       <td>
-                        {nominal <= 35000 ? (
+                        {nominal <= 30000 ? (
                           <span className="badge badge-warning">
                             Wajib DOKU QRIS (Fee flat Mayar menggerus laba tiket kecil)
                           </span>
@@ -601,14 +601,14 @@ export function FinancialAnalysis() {
                 <input
                   id={promoPriceInputId}
                   type="number"
-                  min="35000"
+                  min="10000"
                   max="200000"
                   step="5000"
                   value={promo150GbPrice}
-                  onChange={(e) => setPromo150GbPrice(Math.max(35000, parseInt(e.target.value) || 35000))}
+                  onChange={(e) => setPromo150GbPrice(Math.max(10000, parseInt(e.target.value) || 135000))}
                 />
               </div>
-              <small>Approved Runtime: Rp 35.000 | Benchmark Standar: Rp 135.000</small>
+              <small>Approved Runtime: Rp 135.000 | Eksperimen Promo Lama: Rp 35.000</small>
             </label>
           </div>
 

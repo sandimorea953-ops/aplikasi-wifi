@@ -10,7 +10,7 @@ const BOT_PACKAGES = [
   { code: 'BOT_30HARI_60GB', display_name: 'Paket 30 Hari 60 GB', price_idr: 75000, quota_gb: 60, quota_mb: 61440, duration_label: '30 Hari', duration_minutes: 43200, speed_mbps: 5, max_devices: 1, user_group_id: 741680, auth_profile_id: 'default' },
   { code: 'BOT_30HARI_80GB', display_name: 'Paket 30 Hari 80 GB', price_idr: 80000, quota_gb: 80, quota_mb: 81920, duration_label: '30 Hari', duration_minutes: 43200, speed_mbps: 5, max_devices: 1, user_group_id: 741681, auth_profile_id: 'default' },
   { code: 'BOT_30HARI_100GB', display_name: 'Paket 30 Hari 100 GB', price_idr: 90000, quota_gb: 100, quota_mb: 102400, duration_label: '30 Hari', duration_minutes: 43200, speed_mbps: 5, max_devices: 1, user_group_id: 741682, auth_profile_id: 'default' },
-  { code: 'BOT_30HARI_150GB_1HP', display_name: 'Paket 30 Hari 150 GB (1 HP)', price_idr: 35000, quota_gb: 150, quota_mb: 153600, duration_label: '30 Hari', duration_minutes: 43200, speed_mbps: 5, max_devices: 1, user_group_id: 741683, auth_profile_id: 'default' },
+  { code: 'BOT_30HARI_150GB_1HP', display_name: 'Paket 30 Hari 150 GB (1 HP)', price_idr: 135000, quota_gb: 150, quota_mb: 153600, duration_label: '30 Hari', duration_minutes: 43200, speed_mbps: 5, max_devices: 1, user_group_id: 741683, auth_profile_id: 'default' },
   { code: 'BOT_2AKUN_150GB', display_name: 'Paket 30 Hari 150 GB (2 Akun / 2 HP)', price_idr: 150000, quota_gb: 150, quota_mb: 153600, duration_label: '30 Hari', duration_minutes: 43200, speed_mbps: 5, max_devices: 2, user_group_id: 741684, auth_profile_id: 'default' },
 ]
 

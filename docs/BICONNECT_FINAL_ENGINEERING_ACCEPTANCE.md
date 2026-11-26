@@ -69,7 +69,7 @@ All 10 canonical packages defined in `backend/app/domain/packages.py` (`BOT_PACK
 5. `BOT_14HARI_50GB`: Rp 50.000 | 51.200 MB | 14 Hari (20.160 min) | 1 HP | 5 Mbps
 6. `BOT_30HARI_80GB`: Rp 80.000 | 81.920 MB | 30 Hari (43.200 min) | 1 HP | 5 Mbps
 7. `BOT_30HARI_100GB`: Rp 100.000 | 102.400 MB | 30 Hari (43.200 min) | 1 HP | 5 Mbps
-8. `BOT_30HARI_150GB_1HP`: Rp 35.000 | 153.600 MB | 30 Hari (43.200 min) | 1 HP | 5 Mbps
+8. `BOT_30HARI_150GB_1HP`: Rp 135.000 | 153.600 MB | 30 Hari (43.200 min) | 1 HP | 5 Mbps (Authoritative M27 Operator Correction)
 9. `BOT_2AKUN_150GB`: Rp 150.000 | 153.600 MB | 30 Hari (43.200 min) | 2 HP | 5 Mbps (Shared Quota)
 10. `BOT_3AKUN_200GB`: Rp 200.000 | 204.800 MB | 30 Hari (43.200 min) | 3 HP | 5 Mbps (Shared Quota)
 

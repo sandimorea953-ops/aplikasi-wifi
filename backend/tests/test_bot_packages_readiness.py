@@ -12,7 +12,7 @@ Verifies:
    - BOT_14HARI_50GB: 50 GB, 14d, 1 dev, 5M/5M, Rp50.000
    - BOT_30HARI_80GB: 80 GB, 30d, 1 dev, 5M/5M, Rp80.000
    - BOT_30HARI_100GB: 100 GB, 30d, 1 dev, 5M/5M, Rp100.000
-   - BOT_30HARI_150GB_1HP: 150 GB, 30d, 1 dev, 5M/5M, Rp35.000
+   - BOT_30HARI_150GB_1HP: 150 GB, 30d, 1 dev, 5M/5M, Rp135.000
    - BOT_2AKUN_150GB: 150 GB, 30d, 2 dev, 5M/5M, Rp150.000 (shared)
    - BOT_3AKUN_200GB: 200 GB, 30d, 3 dev, 5M/5M, Rp200.000 (shared)
 5. Multi-device alias resolution:
@@ -52,7 +52,7 @@ class TestBotPackagesReadiness(unittest.TestCase):
             ("BOT_14HARI_50GB", 50000, 51200, 20160, 1, 5, False),
             ("BOT_30HARI_80GB", 80000, 81920, 43200, 1, 5, False),
             ("BOT_30HARI_100GB", 100000, 102400, 43200, 1, 5, False),
-            ("BOT_30HARI_150GB_1HP", 35000, 153600, 43200, 1, 5, False),
+            ("BOT_30HARI_150GB_1HP", 135000, 153600, 43200, 1, 5, False),
             ("BOT_2AKUN_150GB", 150000, 153600, 43200, 2, 5, True),
             ("BOT_3AKUN_200GB", 200000, 204800, 43200, 3, 5, True),
         ]

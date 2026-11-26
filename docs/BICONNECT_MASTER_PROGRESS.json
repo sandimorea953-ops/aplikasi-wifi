@@ -1518,6 +1518,40 @@
           "status": "COMPLETE"
         }
       }
+    },
+    "WS47_M27_PRICE_CORRECTION_AND_FINAL_RELEASE_SIGNOFF": {
+      "name": "BICONNECT M27 — Final Price Correction, Full Regression & Release Sign-Off",
+      "status": "PRICE_CORRECTION_VERIFIED — RELEASE_CANDIDATE_READY_FOR_DEPLOYMENT_REVIEW",
+      "tasks": {
+        "WS47-T01": {
+          "title": "Authoritative Package Price Correction: Corrected BOT_30HARI_150GB_1HP from Rp 35.000 (M20.2 promo) to Rp 135.000 across backend domain, test matrices, and documentation while preserving BOT_2AKUN_150GB at Rp 150.000",
+          "status": "COMPLETE"
+        },
+        "WS47-T02": {
+          "title": "Catalog & Payment Consistency Audit: Audited 100% of package occurrences, verified single source of truth (packages.py -> get_package_by_code), and enforced immutable order snapshots with payment mismatch rejection",
+          "status": "COMPLETE"
+        },
+        "WS47-T03": {
+          "title": "Admin Dashboard & Financial Analysis Alignment: Updated authoritative catalog, default interactive sensitivity state, and gateway comparison nominals in FinancialAnalysis.tsx, rebuilt Vite production bundle cleanly (0 type errors)",
+          "status": "COMPLETE"
+        },
+        "WS47-T04": {
+          "title": "Frontend Regression & Multi-Viewport Suite: Executed 38/38 unit tests PASS (158ms), 81/81 Playwright browser tests PASS (desktop, mobile, tablet) across 320px-1440px viewports (44.3s), 9 environmental skips, captured updated evidence screenshots",
+          "status": "COMPLETE"
+        },
+        "WS47-T05": {
+          "title": "Automated Immutable Release Candidate Build: Packaged release archive with deterministic USTAR headers (mtime=0), 201 runtime files, LF normalization, zero secrets, and generated MANIFEST.json + SHA-256",
+          "status": "COMPLETE"
+        },
+        "WS47-T06": {
+          "title": "Production Safety & External Blocker Revalidation: Verified production VPS 139.190.99.196 remains protected on baseline M21.1 (8b91e02) with STOP_SALE=true, emergency stop active, 0 live mutations, 39 available vouchers, and documented external Meta/Mayar/Starlink blockers",
+          "status": "COMPLETE"
+        },
+        "WS47-T07": {
+          "title": "Final Documentation & Signoff Report: Authored docs/BICONNECT_PRICE_CORRECTION_FINAL_SIGNOFF.md and synchronized all core repository checklists",
+          "status": "COMPLETE"
+        }
+      }
     }
   }
 }

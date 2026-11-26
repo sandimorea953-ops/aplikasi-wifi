@@ -85,15 +85,18 @@ A critical review of the skipped tests confirmed:
 | **Historical Baseline Compatibility** | `tests/test_m15_1_historical_read_compatibility.py` | 1 | 1 | 0 | 0 | 0.45 s |
 | **Customer Purchase Legacy** | `tests/test_customer_purchase_legacy.py` | 15 | 15 | 0 | 0 | 2.12 s |
 | **Production Hardening E2E** | `tests/test_production_hardening_e2e.py` | 12 | 12 | 0 | 0 | 2.89 s |
-| **Admin Dashboard Unit Tests** | `admin-dashboard/unit/*.test.ts` | 38 | 38 | 0 | 0 | 0.15 s |
+| **Admin Dashboard Unit Tests** | `admin-dashboard/unit/*.test.ts` | 38 | 38 | 0 | 0 | 0.158 s |
+| **Catalog Consistency & Pricing Invariants** | `tests/test_catalog_consistency_master.py` | 7 | 7 | 0 | 0 | 0.42 s |
 | **Admin Dashboard Playwright Desktop (1440px)** | `admin-dashboard/tests/admin.spec.ts` | 24 | 24 | 0 | 0 | 10.1 s |
 | **Admin Dashboard Playwright Mobile (390px)** | `admin-dashboard/tests/admin.spec.ts` | 24 | 24 | 0 | 0 | 11.0 s |
 | **Admin Dashboard Playwright Tablet (768px)** | `admin-dashboard/tests/admin.spec.ts` | 24 | 24 | 0 | 0 | 11.0 s |
-| **WhatsApp Simulator Playwright E2E** | `admin-dashboard/tests/whatsapp_simulator.spec.ts` | 2 | 2 | 0 | 0 | 4.7 s |
+| **WhatsApp Simulator Playwright E2E (All Viewports)** | `admin-dashboard/tests/whatsapp_simulator.spec.ts` | 6 | 6 | 0 | 0 | 8.8 s |
+| **Design System V2 Multi-Viewport Screenshots** | `admin-dashboard/tests/capture_redesign_screenshots.spec.ts` | 3 | 3 | 0 | 0 | 3.8 s |
+| **Integrated Simulator E2E (Env Skipped)** | `admin-dashboard/tests/whatsapp_simulator_integrated.spec.ts` | 9 | 0 | 9 | 0 | 0.01 s |
 | **Admin Accessibility (Axe-core WCAG AA)** | `admin-dashboard/tests/admin.spec.ts:87` | 1 | 1 | 0 | 0 | 1.8 s |
 | **Admin Responsive (320px-1440px Zero-Overflow)** | `admin-dashboard/tests/admin.spec.ts:131` | 1 | 1 | 0 | 0 | 2.1 s |
-| **Vite Production Bundle Build** | `admin-dashboard/dist/` (1,599 modules) | 1 | 1 | 0 | 0 | 2.28 s |
-| **Release Manifest Integrity** | `deploy/scripts/verify_release_manifest.py` | 174 files | 174 | 0 | 0 | <1 s |
+| **Vite Production Bundle Build** | `admin-dashboard/dist/` (1,599 modules) | 1 | 1 | 0 | 0 | 2.83 s |
+| **Release Manifest Integrity** | `deploy/scripts/verify_release_manifest.py` | 201 files | 201 | 0 | 0 | <1 s |
 | **VPS Staging Rehearsal Smoke** | `/health`, `/ready` | 2 endpoints | 2 | 0 | 0 | <1 s |
 
 ---

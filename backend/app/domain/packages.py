@@ -177,7 +177,7 @@ BOT_PACKAGES: tuple[InternetPackage, ...] = (
     InternetPackage(
         code="BOT_30HARI_150GB_1HP",
         display_name="150 GB · 1 HP · 30 Hari",
-        price_idr=35000,
+        price_idr=135000,
         user_group_id=613337,
         auth_profile_id="60513786496415563070459272184092",
         quota_mb=153600,

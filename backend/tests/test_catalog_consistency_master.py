@@ -3,7 +3,7 @@
 Verifies:
 1. Strict partition between Historical Legacy (8 packages) and Active BOT (10 packages).
 2. Exact parameters for all 10 BOT packages matching Ruijie Cloud live invariants.
-3. Crucial business invariant: BOT_30HARI_150GB_1HP is strictly Rp35.000 per operator M20.2 authorization.
+3. Crucial business invariant: BOT_30HARI_150GB_1HP is strictly Rp135.000 per operator M27 authoritative price correction.
 4. Multi-device aliases resolve deterministically:
    - BOT_30HARI_150GB_2HP -> BOT_2AKUN_150GB (Rp150.000, 2 HP shared)
    - BOT_30HARI_200GB_3HP -> BOT_3AKUN_200GB (Rp200.000, 3 HP shared)
@@ -21,6 +21,15 @@ from app.domain.packages import (
     PACKAGE_ALIASES,
     get_package_by_code,
     InternetPackage,
+)
+from app.domain.order_snapshot import (
+    OrderSnapshot,
+    VoucherSnapshot,
+    OrderStatus,
+    PaymentStatus,
+    validate_order_fulfillment,
+    validate_payment_amount,
+    FulfillmentMismatchError,
 )
 
 
@@ -105,7 +114,7 @@ class MasterCatalogConsistencyTests(unittest.TestCase):
                 "user_group_id": 430317,
             },
             "BOT_30HARI_150GB_1HP": {
-                "price_idr": 35000,  # CRITICAL INVARIANT: Approved promo tariff Rp35.000
+                "price_idr": 135000,  # CRITICAL INVARIANT: Approved operator price Rp135.000 (M27 correction)
                 "quota_mb": 153600,
                 "duration_minutes": 43200,
                 "max_devices": 1,
@@ -148,10 +157,10 @@ class MasterCatalogConsistencyTests(unittest.TestCase):
             self.assertEqual(len(pkg.auth_profile_id), 32, f"{code} auth_profile_id must be 32 chars")
 
     def test_03_crucial_150gb_pricing_invariant(self):
-        """Enforce that 150GB 1HP package is strictly Rp35.000 and not overwritten with Rp150.000."""
+        """Enforce that 150GB 1HP package is strictly Rp135.000 and not overwritten with Rp150.000."""
         pkg = get_package_by_code("BOT_30HARI_150GB_1HP")
         self.assertIsNotNone(pkg)
-        self.assertEqual(pkg.price_idr, 35000, "BOT_30HARI_150GB_1HP must be Rp35.000 (M20.2 approved tariff)")
+        self.assertEqual(pkg.price_idr, 135000, "BOT_30HARI_150GB_1HP must be Rp135.000 (M27 operator authoritative tariff)")
         self.assertEqual(pkg.max_devices, 1, "BOT_30HARI_150GB_1HP must be single-device (1 HP)")
         self.assertFalse(pkg.shared_quota, "BOT_30HARI_150GB_1HP must not have shared quota")
 
@@ -195,6 +204,98 @@ class MasterCatalogConsistencyTests(unittest.TestCase):
         self.assertIsNotNone(bot_3hp)
         self.assertEqual(bot_3hp.quota_mb, 204800, "BOT 3HP quota is 200 GB (204800 MB)")
         self.assertEqual(bot_3hp.price_idr, 200000)
+
+    def test_06_order_snapshot_pricing_integrity(self):
+        """Verify that newly created orders adopt the authoritative Rp135.000 price while preserving historical snapshots."""
+        pkg_1hp = get_package_by_code("BOT_30HARI_150GB_1HP")
+        self.assertIsNotNone(pkg_1hp)
+        self.assertEqual(pkg_1hp.price_idr, 135000)
+
+        # 1. New Order Creation
+        order_new = OrderSnapshot.from_package(pkg_1hp, "62895618314660")
+        self.assertEqual(order_new.package_code, "BOT_30HARI_150GB_1HP")
+        self.assertEqual(order_new.price_idr, 135000, "New order must snapshot authoritative Rp135.000 price")
+        self.assertEqual(order_new.quota_mb, 153600)
+        self.assertEqual(order_new.max_devices, 1)
+
+        # 2. BOT_2AKUN_150GB unchanged
+        pkg_2hp = get_package_by_code("BOT_2AKUN_150GB")
+        self.assertIsNotNone(pkg_2hp)
+        self.assertEqual(pkg_2hp.price_idr, 150000)
+        order_2hp = OrderSnapshot.from_package(pkg_2hp, "62895618314660")
+        self.assertEqual(order_2hp.price_idr, 150000, "2-device package must strictly remain Rp150.000")
+
+        # 3. Historical Order Immobility: Order created under old M20.2 promo (Rp35.000) retains Rp35.000
+        historical_order = OrderSnapshot(
+            order_id="ORD-HISTORICAL-20261120-M202",
+            customer_phone="62895618314660",
+            package_code="BOT_30HARI_150GB_1HP",
+            package_name="150 GB · 1 HP · 30 Hari",
+            quota_mb=153600,
+            quota_bytes=153600 * 1024 * 1024,
+            duration_minutes=43200,
+            duration_seconds=43200 * 60,
+            price_idr=35000,  # Old purchase-time price
+            max_devices=1,
+            speed_mbps=5,
+            ruijie_profile_id="60513786496415563070459272184092",
+            payment_status=PaymentStatus.PAID,
+            order_status=OrderStatus.FULFILLED,
+        )
+        self.assertEqual(historical_order.price_idr, 35000, "Historical order snapshot must retain original purchase price")
+
+    def test_07_payment_mismatch_and_reconciliation_security(self):
+        """Verify that underpayments (e.g. paying old Rp35.000 on new Rp135.000 order) fail closed with FulfillmentMismatchError."""
+        pkg = get_package_by_code("BOT_30HARI_150GB_1HP")
+        order = OrderSnapshot.from_package(pkg, "62895618314660")
+        self.assertEqual(order.price_idr, 135000)
+
+        # 1. Underpayment: Customer attempts to pay old promo Rp35.000 on new order
+        with self.assertRaises(FulfillmentMismatchError) as ctx:
+            validate_payment_amount(order, 35000)
+        self.assertIn("Payment amount mismatch", str(ctx.exception))
+        self.assertIn("order requires Rp135,000", str(ctx.exception))
+        self.assertIn("received Rp35,000", str(ctx.exception))
+
+        # 2. Overpayment or arbitrary wrong amount
+        with self.assertRaises(FulfillmentMismatchError):
+            validate_payment_amount(order, 150000)
+
+        # 3. Exact payment succeeds
+        self.assertTrue(validate_payment_amount(order, 135000))
+
+        # 4. Voucher fulfillment validation: authentic matching voucher
+        matching_voucher = VoucherSnapshot(
+            voucher_id="VCH-MOCK-150GB-001",
+            voucher_code_raw="VC-150GB-ABCD12",
+            voucher_code_masked="VC-***-CD12",
+            package_code="BOT_30HARI_150GB_1HP",
+            quota_bytes=153600 * 1024 * 1024,
+            duration_seconds=43200 * 60,
+            max_devices=1,
+            speed_mbps=5,
+            hotspot_password="pass123",
+            user_group_id=613337,
+            auth_profile_id="60513786496415563070459272184092",
+        )
+        self.assertTrue(validate_order_fulfillment(order, matching_voucher))
+
+        # 5. Voucher fulfillment validation: mismatched devices or quota
+        mismatched_voucher = VoucherSnapshot(
+            voucher_id="VCH-MOCK-2HP-002",
+            voucher_code_raw="VC-2HP-XYZ789",
+            voucher_code_masked="VC-***-Z789",
+            package_code="BOT_30HARI_150GB_1HP",
+            quota_bytes=153600 * 1024 * 1024,
+            duration_seconds=43200 * 60,
+            max_devices=2,  # Wrong device count (2 HP instead of 1 HP)
+            speed_mbps=5,
+            hotspot_password="pass456",
+            user_group_id=613337,
+            auth_profile_id="60513786496415563070459272184092",
+        )
+        with self.assertRaises(FulfillmentMismatchError):
+            validate_order_fulfillment(order, mismatched_voucher)
 
 
 if __name__ == "__main__":

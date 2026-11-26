@@ -1,12 +1,11 @@
-# BiConnect — Production Go-Live Acceptance Checklist (M27 Standard)
+# BiConnect — Production Go-Live Acceptance Checklist (M27 Price Correction & Sign-Off)
 
-**Document Version:** 2.2.0-MASTER  
-**Date:** 2026-11-25  
-**Current Status:** `INTERNAL_ENGINEERING_COMPLETE — AWAITING_EXTERNAL_PARTNER_CLEARANCE`  
+**Document Version:** 2.3.0-MASTER  
+**Date:** 2026-11-26  
+**Current Status:** `PRICE_CORRECTION_VERIFIED — RELEASE_CANDIDATE_READY_FOR_DEPLOYMENT_REVIEW`  
 **Target Production VPS:** `139.190.99.196`  
 **Current Running Release:** M21.1 (`8b91e02`)  
-**Verified Release Candidate:** `v2026.11.25-m27-20261125T133817Z-883c5df827` (`cf5a7bb`)  
-**Archive SHA-256:** `1bdf6fe80306d99ff05aa5b42596971c42400e3cb84c2f33d5f0e44968631884`  
+**Superseded Candidate:** `v2026.11.25-m27-20261125T133817Z-883c5df827` (superseded due to Rp 35.000 promo price)  
 
 ---
 
@@ -14,26 +13,26 @@
 
 | Checkpoint | Target State | Actual Verified State | Status |
 | :--- | :--- | :--- | :---: |
-| **01. Source Code Closure** | Git HEAD consistent, zero dirty files | `cf5a7bb42ff609c408b4a355203c3003935d0935` clean commit | **PASS** |
-| **02. Release Candidate Bundle** | Immutable TAR.GZ built & verified | `v2026.11.25-m27-20261125T133817Z-883c5df827.tar.gz` (SHA-256: `1bdf6fe...`) | **PASS** |
-| **03. Manifest Integrity** | 201 files verified via SHA-256 | Manifest verified 201/201 files in USTAR archive | **PASS** |
-| **04. Admin Dashboard Bundle** | Built freshly with Vite & minified | `admin-dashboard/dist/` generated, CSS 38kB, JS 358kB | **PASS** |
-| **05. Admin Unit Tests** | All format, device, contract tests pass | 38/38 PASS (150ms) | **PASS** |
+| **01. Source Code Closure** | Git HEAD consistent, zero dirty files | Validated price correction staged for release commit | **PASS** |
+| **02. Release Candidate Bundle** | Immutable TAR.GZ built & verified | Deterministic USTAR archive packaged via `scripts/build_release_candidate.mjs` | **PASS** |
+| **03. Manifest Integrity** | 201 files verified via SHA-256 | Manifest verified 201/201 runtime files in USTAR archive | **PASS** |
+| **04. Admin Dashboard Bundle** | Built freshly with Vite & minified | `admin-dashboard/dist/` generated, CSS 37.4kB, JS 385kB | **PASS** |
+| **05. Admin Unit Tests** | All format, device, contract tests pass | 38/38 PASS (158ms) | **PASS** |
 | **06. Admin TypeScript Check** | Zero type errors | `tsc --noEmit` clean (0 errors) | **PASS** |
 | **07. Admin UI/UX Redesign V2** | Design System V2 NOC dark theme, responsive, touch targets | Multi-viewport tests (1440, 768, 390, 320px) 0 overflow, Axe WCAG AA 0 violations | **PASS** |
-| **08. Financial & Pricing Module** | Unit economics, gateway MDR comparison, break-even model | Integrated in `#financial-analysis`, 10 packages analyzed, interactive calculator | **PASS** |
-| **09. Operations SOP Manual** | 20 comprehensive operating procedures | `docs/operations/BICONNECT_OPERATIONS_SOP.md` completed | **PASS** |
-| **10. Core Payment Tests (DOKU)** | Checkout URL flow, VA routing, webhooks, reconciliation | 30/30 PASS | **PASS** |
-| **11. Mayar Adapter Tests** | Independent outbound settlement verification, edge-cases, concurrency | 27/27 PASS | **PASS** |
-| **12. API Hardening Tests** | Loopback enforcement, anti-spoofing, path bounds | 14/14 PASS | **PASS** |
-| **13. Deployment Safety Tests** | Shell syntax, dependency drift, manifest security | 11/11 PASS | **PASS** |
-| **14. VPS Isolated Rehearsal** | Extract in `/tmp/m27_rehearsal_extracted`, smoke check | Manifest verified (174/174), `/health` ok, `/ready` ready | **PASS** |
-| **15. Production Active Parity** | Symlink untouched, zero interruption | `/opt/biconnect/current` strictly remains M21.1 (`8b91e02`) | **PASS** |
-| **16. Database Migration Head** | Schema matches repository | Alembic revision `0014` (head) | **PASS** |
-| **17. Voucher Inventory Count** | Zero inventory mutation | 39 AVAILABLE, 1 QUARANTINED (`INV-388279CFE5E1`) | **PASS** |
-| **18. SQLite Permissions** | Worker user read/write access | `0660 biconnect:biconnect` on `whatsapp-transports.sqlite` | **PASS** |
-| **19. Forensic Safety** | Previous pilot DBs cannot replay | 0 process handles, isolated database paths, emergency stop present | **PASS** |
-| **20. Full Suite Test Count** | Zero errors, zero failures | 1,316 Backend (1,094 PASS, 222 SKIP) + 112 Frontend PASS | **PASS** |
+| **08. Authoritative Pricing Integrity** | `BOT_30HARI_150GB_1HP` strictly Rp 135.000, `BOT_2AKUN_150GB` strictly Rp 150.000 | Verified across `packages.py`, `FinancialAnalysis.tsx`, WhatsApp simulator, and test fixtures | **PASS** |
+| **09. Financial & Pricing Module** | Unit economics, gateway MDR comparison, break-even model | Integrated in `#financial-analysis`, 10 packages analyzed, interactive calculator | **PASS** |
+| **10. Operations SOP Manual** | 20 comprehensive operating procedures | `docs/operations/BICONNECT_OPERATIONS_SOP.md` completed | **PASS** |
+| **11. Core Payment Tests (DOKU)** | Checkout URL flow, VA routing, webhooks, reconciliation | 30/30 PASS | **PASS** |
+| **12. Mayar Adapter Tests** | Independent outbound settlement verification, edge-cases, concurrency | 27/27 PASS | **PASS** |
+| **13. API Hardening Tests** | Loopback enforcement, anti-spoofing, path bounds | 14/14 PASS | **PASS** |
+| **14. Deployment Safety Tests** | Shell syntax, dependency drift, manifest security | 11/11 PASS | **PASS** |
+| **15. Payment Mismatch Rejection** | Underpayment (paying Rp 35.000 on Rp 135.000 order) rejected fail-closed | Verified via `test_catalog_consistency_master.py` and `validate_payment_amount` | **PASS** |
+| **16. Production Active Parity** | Symlink untouched, zero interruption | `/opt/biconnect/current` strictly remains M21.1 (`8b91e02`) | **PASS** |
+| **17. Database Migration Head** | Schema matches repository | Alembic revision `0014` (head) | **PASS** |
+| **18. Voucher Inventory Count** | Zero inventory mutation | 39 AVAILABLE, 1 QUARANTINED (`INV-388279CFE5E1`) | **PASS** |
+| **19. SQLite Permissions** | Worker user read/write access | `0660 biconnect:biconnect` on `whatsapp-transports.sqlite` | **PASS** |
+| **20. Full Suite Test Count** | Zero errors, zero failures | 1,316 Backend (1,094 PASS, 222 SKIP) + 119 Frontend (38 unit + 81 browser PASS, 9 SKIP) | **PASS** |
 
 ---
 

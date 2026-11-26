@@ -52,7 +52,7 @@ The release candidate preserves existing production database state without mutat
 - **Available Sellable Stock:** Exactly 39 vouchers.
 - **Quarantined Legacy Voucher:** `INV-388279CFE5E1` strictly preserved in `QUARANTINED` status.
 - **Segregated Pilot Voucher:** `STG-95B24E6B0714` held in segregated staging table.
-- **Canonical Packages:** 10 catalog packages (including BOT variants: `BOT_30HARI_150GB_1HP` @ Rp35.000, `BOT_2AKUN_150GB` @ Rp150.000).
+- **Canonical Packages:** 10 catalog packages (including BOT variants: `BOT_30HARI_150GB_1HP` @ Rp135.000 [M27 corrected], `BOT_2AKUN_150GB` @ Rp150.000).
 
 ---
 
