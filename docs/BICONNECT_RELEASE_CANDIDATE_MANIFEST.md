@@ -86,7 +86,7 @@ The release candidate preserves existing production database state without mutat
 
 ## 6. Verification Proof
 
-- **Local Manifest Verification:** `verify_release_manifest.py` passed with 174/174 files matching cryptographic hashes.
-- **Isolated VPS Staging Rehearsal:** Extracted in `/tmp/m27_rehearsal_extracted`, manifest verified (`Release manifest verification PASS: 174 files`), smoke test verified `/health` returned `{"status": "ok"}`, `/ready` returned `{"status": "ready"}`.
+- **Local Manifest Verification:** `verify_release_manifest.py` passed with 201/201 files matching cryptographic hashes.
+- **Isolated VPS Staging Rehearsal:** Extracted in `/tmp/m27_rehearsal_extracted`, manifest verified (`Release manifest verification PASS: 201 files`), smoke test verified `/health` returned `{"status": "ok"}`, `/ready` returned `{"status": "ready"}`. (Note: The older 174-file count was from M27 baseline before the 27 newly added dist and UI assets were incorporated).
 - **Active VPS Symlink Check:** `/opt/biconnect/current` remained untouched at `v2026.11.23-m21.1-20261123T033835Z-efa96e8f4f`.
 - **Active Services Check:** `biconnect-backend.service` and `biconnect-worker.service` remained running without interruption or state disruption.
