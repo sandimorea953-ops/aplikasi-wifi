@@ -1,11 +1,12 @@
-# BiConnect — Consolidated Release Candidate Manifest (M27)
+# BiConnect — Consolidated Release Candidate Manifest (M27 Final Price Correction)
 
-**Document Version:** 2.0.0-M27  
-**Build Date:** 2026-11-25 20:38:17 WIB (2026-11-25T13:38:17Z)  
-**Status:** `CONSOLIDATED_RELEASE_CANDIDATE_BUILT — DEPLOYMENT_DEFERRED`  
-**Git HEAD:** `cf5a7bb42ff609c408b4a355203c3003935d0935`  
+**Document Version:** 2.1.0-M27  
+**Build Date:** 2026-11-26 11:43:42 WIB (2026-11-26T04:43:42Z)  
+**Status:** `PRICE_CORRECTION_VERIFIED — RELEASE_CANDIDATE_READY_FOR_DEPLOYMENT_REVIEW`  
+**Git HEAD:** `ff803894cc7ae73e9e2183d8e6272836afc9c291`  
 **Active Baseline Production:** `v2026.11.23-m21.1-20261123T033835Z-efa96e8f4f` (`8b91e02`)  
 **Previous Replaced Candidates:**
+- `v2026.11.25-m27-20261125T133817Z-883c5df827` (**SUPERSEDED** — Replaced due to Rp 35.000 promotional price; SHA-256: `1bdf6fe...`)
 - `v2026.11.25-m27-20261125T070333Z-da9d69b6af` (M27 payment hardening)
 - `v2026.11.25-m27-20261125T035710Z-57099b763a` (M27 contract initial)
 - `v2026.11.25-m27-20261125T022215Z-09cb94fc6d` (M27 baseline)
@@ -17,14 +18,13 @@
 
 | Attribute | Authoritative Value |
 | :--- | :--- |
-| **Release Tag** | `v2026.11.25-m27-20261125T133817Z-883c5df827` |
-| **Milestone** | BICONNECT MASTER ULTIMATE EXECUTION — COMPLETE PRODUCT FINALIZATION |
-| **Archive Relative Path** | [v2026.11.25-m27-20261125T133817Z-883c5df827.tar.gz](file:///c:/Users/CYBORG/BiConnect/backend/test-output/releases/v2026.11.25-m27-20261125T133817Z-883c5df827/v2026.11.25-m27-20261125T133817Z-883c5df827.tar.gz) |
-| **Archive SHA-256** | `1bdf6fe80306d99ff05aa5b42596971c42400e3cb84c2f33d5f0e44968631884` |
-| **Source Digest (SHA-256)** | `883c5df82743818e388147d33b4dcaea4cf16ec1bfef5f7db4956cf99fffc5ae` |
-| **Manifest Path** | [MANIFEST.json](file:///c:/Users/CYBORG/BiConnect/backend/test-output/releases/v2026.11.25-m27-20261125T133817Z-883c5df827/MANIFEST.json) |
+| **Release Tag** | `v2026.11.26-m27-20261126T044342Z-0b5d628878` |
+| **Milestone** | BICONNECT M27 — FINAL PRICE CORRECTION, FULL REGRESSION & RELEASE SIGN-OFF |
+| **Archive Relative Path** | [v2026.11.26-m27-20261126T044342Z-0b5d628878.tar.gz](file:///c:/Users/CYBORG/BiConnect/backend/test-output/releases/v2026.11.26-m27-20261126T044342Z-0b5d628878/v2026.11.26-m27-20261126T044342Z-0b5d628878.tar.gz) |
+| **Archive SHA-256** | `d82aed0a910f795b151c4c515337d5c25b7f2cb1eec0446c991b7adf2a218a1d` |
+| **Source Digest (SHA-256)** | `0b5d628878858f611db6b46d4628f1de7caceb70fd0131ad084c48c623b97a2d` |
+| **Manifest Path** | [MANIFEST.json](file:///c:/Users/CYBORG/BiConnect/backend/test-output/releases/v2026.11.26-m27-20261126T044342Z-0b5d628878/MANIFEST.json) |
 | **File Count** | 201 files (complete runtime static import closure, alembic migrations, admin-dashboard dist, ops scripts) |
-| **Archive Size** | 632,580 bytes (~618 KB compressed) |
 | **Text Normalization** | Strict UNIX LF line endings across all text/code files |
 | **Timestamp Normalization** | Deterministic `mtime = 0` (epoch) |
 
