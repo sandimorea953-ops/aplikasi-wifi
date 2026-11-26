@@ -176,12 +176,12 @@ FINAL VERDICT:
 PRICE_CORRECTION_VERIFIED — RELEASE_CANDIDATE_READY_FOR_DEPLOYMENT_REVIEW
 ========================================================================================
 ```
-- **Git Commit:** [`ff803894cc7ae73e9e2183d8e6272836afc9c291`](file:///c:/Users/CYBORG/BiConnect)
-- **Active Release Candidate:** `v2026.11.26-m27-20261126T044342Z-0b5d628878`
-- **Release Archive:** [`backend/test-output/releases/v2026.11.26-m27-20261126T044342Z-0b5d628878/v2026.11.26-m27-20261126T044342Z-0b5d628878.tar.gz`](file:///c:/Users/CYBORG/BiConnect/backend/test-output/releases/v2026.11.26-m27-20261126T044342Z-0b5d628878/v2026.11.26-m27-20261126T044342Z-0b5d628878.tar.gz)
-- **Archive SHA-256 Checksum:** `d82aed0a910f795b151c4c515337d5c25b7f2cb1eec0446c991b7adf2a218a1d`
+- **Git Commit:** [`13c2197475bc2490b07f87ff0fe282ea8380eb0b`](file:///c:/Users/CYBORG/BiConnect)
+- **Active Release Candidate:** `v2026.11.26-m27-20261126T044611Z-0b5d628878`
+- **Release Archive:** [`backend/test-output/releases/v2026.11.26-m27-20261126T044611Z-0b5d628878/v2026.11.26-m27-20261126T044611Z-0b5d628878.tar.gz`](file:///c:/Users/CYBORG/BiConnect/backend/test-output/releases/v2026.11.26-m27-20261126T044611Z-0b5d628878/v2026.11.26-m27-20261126T044611Z-0b5d628878.tar.gz)
+- **Archive SHA-256 Checksum:** `48b38018baa20bcc94f5aed267dda88f49d918e963ea847e99529f355e0125c5`
 - **Source Digest (SHA-256):** `0b5d628878858f611db6b46d4628f1de7caceb70fd0131ad084c48c623b97a2d`
-- **Manifest:** [`backend/test-output/releases/v2026.11.26-m27-20261126T044342Z-0b5d628878/MANIFEST.json`](file:///c:/Users/CYBORG/BiConnect/backend/test-output/releases/v2026.11.26-m27-20261126T044342Z-0b5d628878/MANIFEST.json)
+- **Manifest:** [`backend/test-output/releases/v2026.11.26-m27-20261126T044611Z-0b5d628878/MANIFEST.json`](file:///c:/Users/CYBORG/BiConnect/backend/test-output/releases/v2026.11.26-m27-20261126T044611Z-0b5d628878/MANIFEST.json)
 - **Superseded Release:** `v2026.11.25-m27-20261125T133817Z-883c5df827` (superseded due to Rp 35.000 promo price; SHA-256: `1bdf6fe80306d99ff05aa5b42596971c42400e3cb84c2f33d5f0e44968631884`).
 - **Authoritative Price for `BOT_30HARI_150GB_1HP`:** **Rp 135.000**.
 - **Preserved Price for `BOT_2AKUN_150GB`:** **Rp 150.000**.

@@ -1,9 +1,9 @@
 # BiConnect — Consolidated Release Candidate Manifest (M27 Final Price Correction)
 
 **Document Version:** 2.1.0-M27  
-**Build Date:** 2026-11-26 11:43:42 WIB (2026-11-26T04:43:42Z)  
+**Build Date:** 2026-11-26 11:46:11 WIB (2026-11-26T04:46:11Z)  
 **Status:** `PRICE_CORRECTION_VERIFIED — RELEASE_CANDIDATE_READY_FOR_DEPLOYMENT_REVIEW`  
-**Git HEAD:** `ff803894cc7ae73e9e2183d8e6272836afc9c291`  
+**Git HEAD:** `13c2197475bc2490b07f87ff0fe282ea8380eb0b`  
 **Active Baseline Production:** `v2026.11.23-m21.1-20261123T033835Z-efa96e8f4f` (`8b91e02`)  
 **Previous Replaced Candidates:**
 - `v2026.11.25-m27-20261125T133817Z-883c5df827` (**SUPERSEDED** — Replaced due to Rp 35.000 promotional price; SHA-256: `1bdf6fe...`)
@@ -18,10 +18,10 @@
 
 | Attribute | Authoritative Value |
 | :--- | :--- |
-| **Release Tag** | `v2026.11.26-m27-20261126T044342Z-0b5d628878` |
+| **Release Tag** | `v2026.11.26-m27-20261126T044611Z-0b5d628878` |
 | **Milestone** | BICONNECT M27 — FINAL PRICE CORRECTION, FULL REGRESSION & RELEASE SIGN-OFF |
-| **Archive Relative Path** | [v2026.11.26-m27-20261126T044342Z-0b5d628878.tar.gz](file:///c:/Users/CYBORG/BiConnect/backend/test-output/releases/v2026.11.26-m27-20261126T044342Z-0b5d628878/v2026.11.26-m27-20261126T044342Z-0b5d628878.tar.gz) |
-| **Archive SHA-256** | `d82aed0a910f795b151c4c515337d5c25b7f2cb1eec0446c991b7adf2a218a1d` |
+| **Archive Relative Path** | [v2026.11.26-m27-20261126T044611Z-0b5d628878.tar.gz](file:///c:/Users/CYBORG/BiConnect/backend/test-output/releases/v2026.11.26-m27-20261126T044611Z-0b5d628878/v2026.11.26-m27-20261126T044611Z-0b5d628878.tar.gz) |
+| **Archive SHA-256** | `48b38018baa20bcc94f5aed267dda88f49d918e963ea847e99529f355e0125c5` |
 | **Source Digest (SHA-256)** | `0b5d628878858f611db6b46d4628f1de7caceb70fd0131ad084c48c623b97a2d` |
 | **Manifest Path** | [MANIFEST.json](file:///c:/Users/CYBORG/BiConnect/backend/test-output/releases/v2026.11.26-m27-20261126T044342Z-0b5d628878/MANIFEST.json) |
 | **File Count** | 201 files (complete runtime static import closure, alembic migrations, admin-dashboard dist, ops scripts) |
