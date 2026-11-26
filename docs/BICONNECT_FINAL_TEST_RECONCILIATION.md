@@ -1,10 +1,11 @@
-# BiConnect — Final Test Metrics & Reconciliation Report (M27)
+# BiConnect — Final Test Metrics & Reconciliation Report (M27 Final Price Correction)
 
-**Execution Date:** 2026-11-25  
-**Signoff Target:** Master Ultimate Execution — Complete Product Finalization  
-**Git HEAD:** `cf5a7bb42ff609c408b4a355203c3003935d0935`  
-**Release Tag:** `v2026.11.25-m27-20261125T133817Z-883c5df827`  
-**Release Archive SHA-256:** `1bdf6fe80306d99ff05aa5b42596971c42400e3cb84c2f33d5f0e44968631884`  
+**Execution Date:** 2026-11-26  
+**Signoff Target:** Master Ultimate Execution — Complete Product Finalization & Price Correction  
+**Git HEAD:** `608a3af754fd4d5bb80e0101a706b29e9d908476`  
+**Release Tag:** `v2026.11.26-m27-20261126T044611Z-0b5d628878`  
+**Release Archive SHA-256:** `48b38018baa20bcc94f5aed267dda88f49d918e963ea847e99529f355e0125c5`  
+**Source Digest (SHA-256):** `0b5d628878858f611db6b46d4628f1de7caceb70fd0131ad084c48c623b97a2d`  
 
 ---
 

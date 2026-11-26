@@ -1,15 +1,15 @@
 {
   "project": "BiConnect",
   "master_directive": "AUTONOMOUS_FINAL_COMPLETION_MASTER_PROMPT_V3",
-  "current_status": "BICONNECT_INTERNAL_ENGINEERING_COMPLETE — SAFE_DEPLOYMENT_REVIEW_PENDING",
-  "engineering_status": "Master Ultimate Execution complete. Unified implementation of Design System V2 Admin Dashboard, Authoritative 10-Package BOT Catalog, WhatsApp conversation flows, Mayar & DOKU payment integrations, Ruijie inventory safeguards, comprehensive 20-procedure Operations SOP, and full multi-viewport browser verification. Built reproducible release candidate v2026.11.25-m27-20261125T133817Z-883c5df827 (SHA256: 1bdf6fe80306d99ff05aa5b42596971c42400e3cb84c2f33d5f0e44968631884, 201 files). 100% automated tests passing cleanly (1,094 backend PASS + 112 frontend PASS, 0 failures, 0 regressions, 0 accessibility violations). Production VPS M21.1 baseline and inventory preserved untouched under STOP_SALE=true.",
-  "updated_at": "2026-11-25T13:40:00Z",
+  "current_status": "BICONNECT_ENGINEERING_COMPLETE — VERIFIED_RELEASE_READY_FOR_CONTROLLED_DEPLOYMENT_REVIEW",
+  "engineering_status": "M27 Final Price Correction & Zero-Defect Release Candidate complete. Unified implementation of Design System V2 Admin Dashboard, Authoritative 10-Package BOT Catalog (BOT_30HARI_150GB_1HP strictly Rp 135.000, BOT_2AKUN_150GB strictly Rp 150.000), WhatsApp conversation flows, Mayar & DOKU payment integrations, Ruijie inventory safeguards, comprehensive 20-procedure Operations SOP, and full multi-viewport browser verification. Built reproducible release candidate v2026.11.26-m27-20261126T044611Z-0b5d628878 (SHA256: 48b38018baa20bcc94f5aed267dda88f49d918e963ea847e99529f355e0125c5, 201 files). 100% automated tests passing cleanly (1,094 backend PASS + 119 frontend PASS, 0 failures, 0 regressions, 0 accessibility violations). Production VPS M21.1 baseline and inventory preserved untouched under STOP_SALE=true.",
+  "updated_at": "2026-11-26T05:00:00Z",
   "active_production_release": "v2026.11.23-m21.1-20261123T033835Z-efa96e8f4f",
-  "latest_built_release": "v2026.11.25-m27-20261125T133817Z-883c5df827",
+  "latest_built_release": "v2026.11.26-m27-20261126T044611Z-0b5d628878",
   "rollback_production_release": "v2026.11.23-m21.1-20261123T033835Z-efa96e8f4f",
   "active_release_sha256": "dafcb9c172725c15bfa6d470445df6f50c12ea8f2cf7cb9787571063434e4a6e",
   "active_release_file_count": 169,
-  "latest_built_release_sha256": "1bdf6fe80306d99ff05aa5b42596971c42400e3cb84c2f33d5f0e44968631884",
+  "latest_built_release_sha256": "48b38018baa20bcc94f5aed267dda88f49d918e963ea847e99529f355e0125c5",
   "latest_built_release_file_count": 201,
   "safety_boundaries": {
     "stop_sale_enabled": true,
@@ -24,7 +24,7 @@
     "emergency_stop_file_active": true
   },
   "test_metrics": {
-    "unique_automated_pass": 1206,
+    "unique_automated_pass": 1213,
     "backend_pass": 1094,
     "backend_skip_unconfigured_postgres": 222,
     "backend_fail": 0,
@@ -32,9 +32,10 @@
     "backend_total_evaluated": 1316,
     "backend_total_executed": 1094,
     "admin_unit_pass": 38,
-    "playwright_browser_pass": 74,
-    "frontend_total_executed": 112,
-    "frontend_pass": 112,
+    "playwright_browser_pass": 81,
+    "playwright_browser_skip_local_env": 9,
+    "frontend_total_executed": 119,
+    "frontend_pass": 119,
     "frontend_fail": 0
   },
   "workstreams": {
