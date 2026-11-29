@@ -38,6 +38,8 @@ from app.integrations.whatsapp.api_co_id_durable_pilot import (
 
 class TestM27_4_LiveRetestForensics(TestCase):
     def setUp(self):
+        self._saved_mode = os.environ.get("BICONNECT_API_CO_ID_MODE")
+        os.environ["BICONNECT_API_CO_ID_MODE"] = "PILOT"
         self.temp_dir = tempfile.mkdtemp(prefix="biconnect-m27-4-forensics-test-")
         self.base_path = Path(self.temp_dir)
         self.pilot_db_path = self.base_path / "api-co-id-pilot-m27-4.sqlite"
@@ -76,6 +78,10 @@ BICONNECT_STOP_SALE_ENABLED="true"
         self.settings = Settings(_env_file=self.env_file_path)
 
     def tearDown(self):
+        if hasattr(self, "_saved_mode") and self._saved_mode is not None:
+            os.environ["BICONNECT_API_CO_ID_MODE"] = self._saved_mode
+        else:
+            os.environ.pop("BICONNECT_API_CO_ID_MODE", None)
         shutil.rmtree(self.temp_dir, ignore_errors=True)
 
     def _create_store(self) -> DurablePilotStore:

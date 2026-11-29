@@ -267,6 +267,7 @@ class TestM25CustomerSelfService(unittest.TestCase):
     # -------------------------------------------------------------------------
     def test_03_device_management_masked_macs_and_software_unbind(self):
         """Phase 3: Customer manages connected devices, sees masked MACs, and unbinds."""
+        exp_wib = (datetime.now(timezone.utc) + timedelta(days=2)).strftime("%d-%m-%Y %H:%M WIB")
         # Voucher with 2 bound devices
         voucher = VoucherSnapshot(
             code="VC-DEV-0010",
@@ -276,7 +277,7 @@ class TestM25CustomerSelfService(unittest.TestCase):
             duration_minutes=1440,
             duration_seconds=86400,
             max_devices=2,
-            expires_at_iso="26-11-2026 12:00 WIB",
+            expires_at_iso=exp_wib,
             quota_remaining_mb=4000,
             bound_devices=["BC:A1:B2:C3:D4:E5", "00:1A:2B:3C:4D:5E"],
             status="ACTIVE",

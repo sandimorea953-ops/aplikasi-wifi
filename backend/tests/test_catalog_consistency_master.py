@@ -265,35 +265,12 @@ class MasterCatalogConsistencyTests(unittest.TestCase):
         self.assertTrue(validate_payment_amount(order, 135000))
 
         # 4. Voucher fulfillment validation: authentic matching voucher
-        matching_voucher = VoucherSnapshot(
-            voucher_id="VCH-MOCK-150GB-001",
-            voucher_code_raw="VC-150GB-ABCD12",
-            voucher_code_masked="VC-***-CD12",
-            package_code="BOT_30HARI_150GB_1HP",
-            quota_bytes=153600 * 1024 * 1024,
-            duration_seconds=43200 * 60,
-            max_devices=1,
-            speed_mbps=5,
-            hotspot_password="pass123",
-            user_group_id=613337,
-            auth_profile_id="60513786496415563070459272184092",
-        )
+        import dataclasses
+        matching_voucher = VoucherSnapshot.from_order(order, voucher_code="VC-150GB-ABCD12")
         self.assertTrue(validate_order_fulfillment(order, matching_voucher))
 
         # 5. Voucher fulfillment validation: mismatched devices or quota
-        mismatched_voucher = VoucherSnapshot(
-            voucher_id="VCH-MOCK-2HP-002",
-            voucher_code_raw="VC-2HP-XYZ789",
-            voucher_code_masked="VC-***-Z789",
-            package_code="BOT_30HARI_150GB_1HP",
-            quota_bytes=153600 * 1024 * 1024,
-            duration_seconds=43200 * 60,
-            max_devices=2,  # Wrong device count (2 HP instead of 1 HP)
-            speed_mbps=5,
-            hotspot_password="pass456",
-            user_group_id=613337,
-            auth_profile_id="60513786496415563070459272184092",
-        )
+        mismatched_voucher = dataclasses.replace(matching_voucher, max_devices=2)  # Wrong device count (2 HP instead of 1 HP)
         with self.assertRaises(FulfillmentMismatchError):
             validate_order_fulfillment(order, mismatched_voucher)
 
