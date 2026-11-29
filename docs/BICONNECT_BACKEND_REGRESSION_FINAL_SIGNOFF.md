@@ -3,11 +3,11 @@
 **Document ID:** `DOC-BICONNECT-BACKEND-REGRESSION-SIGNOFF-20261129`  
 **Date:** 2026-11-29  
 **Repository:** `C:\Users\CYBORG\BiConnect`  
-**Git HEAD:** `9cf2789d782483e752cd9d1c3843bac7fabb5bc9` (short: `9cf2789`)  
+**Git HEAD:** `f4d22641b2cf8061be80789ce747da1066b29ddf` (short: `f4d2264`)  
 **Production VPS Target:** `139.190.99.196` (Production Baseline: M21.1 — `8b91e02`)  
-**Release Candidate Tag:** `v2026.11.29-m27-20261129T043857Z-ad0eca5b1a`  
-**Release Archive:** `backend/test-output/releases/v2026.11.29-m27-20261129T043857Z-ad0eca5b1a/v2026.11.29-m27-20261129T043857Z-ad0eca5b1a.tar.gz`  
-**Release Archive SHA-256:** `de18f3f7a7c5eb1493a674ec105119cc9ae5e0a67961989d05b821f49b9bec43`  
+**Release Candidate Tag:** `v2026.11.29-m27-20261129T044051Z-ad0eca5b1a`  
+**Release Archive:** `backend/test-output/releases/v2026.11.29-m27-20261129T044051Z-ad0eca5b1a/v2026.11.29-m27-20261129T044051Z-ad0eca5b1a.tar.gz`  
+**Release Archive SHA-256:** `343d98dfddcfda027795875d8cdd2fea477a279188affe70153607df50f03298`  
 **Release File Count:** 201 verified runtime files (verified via `deploy/scripts/verify_release_manifest.py`)  
 
 ---
@@ -222,10 +222,10 @@ Because runtime code was touched (`backend/app/domain/order_snapshot.py` and `ad
 
 ```json
 {
-  "release_tag": "v2026.11.29-m27-20261129T043857Z-ad0eca5b1a",
-  "archive": "backend/test-output/releases/v2026.11.29-m27-20261129T043857Z-ad0eca5b1a/v2026.11.29-m27-20261129T043857Z-ad0eca5b1a.tar.gz",
-  "sha256": "de18f3f7a7c5eb1493a674ec105119cc9ae5e0a67961989d05b821f49b9bec43",
-  "manifest": "backend/test-output/releases/v2026.11.29-m27-20261129T043857Z-ad0eca5b1a/MANIFEST.json",
+  "release_tag": "v2026.11.29-m27-20261129T044051Z-ad0eca5b1a",
+  "archive": "backend/test-output/releases/v2026.11.29-m27-20261129T044051Z-ad0eca5b1a/v2026.11.29-m27-20261129T044051Z-ad0eca5b1a.tar.gz",
+  "sha256": "343d98dfddcfda027795875d8cdd2fea477a279188affe70153607df50f03298",
+  "manifest": "backend/test-output/releases/v2026.11.29-m27-20261129T044051Z-ad0eca5b1a/MANIFEST.json",
   "file_count": 201
 }
 ```
