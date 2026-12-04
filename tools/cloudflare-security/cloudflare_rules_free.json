@@ -1,0 +1,64 @@
+{
+  "schema_version": "1.0",
+  "plan": "free",
+  "zone_name": "biconnect.click",
+  "quotas_free_tier": {
+    "waf_custom_rules_max": 5,
+    "rate_limit_rules_max": 1,
+    "rate_limit_period_seconds": 10,
+    "rate_limit_mitigation_timeout_seconds": 10
+  },
+  "recommended_zone_settings": {
+    "always_use_https": "on",
+    "min_tls_version": "1.2",
+    "tls_1_3": "on",
+    "automatic_https_rewrites": "on",
+    "browser_check": "on"
+  },
+  "optional_post_verification_settings": {
+    "ssl_strict_note": "Live zone currently uses ssl='full' (Cloudflare Pages + cloudflared loopback tunnel + AAAA 100:: record). Keep 'full' in Stage A; only evaluate 'strict' later after verifying Pages/origin certificates.",
+    "security_header_hsts_note": "Enable strictly after explicit operator approval on verified HTTPS subdomains; start with max-age=300 before max-age=15552000.",
+    "bot_fight_mode_note": "Keep disabled if Cloudflare Security Events show automated JSON POST callbacks from DOKU or API.CO.ID being challenged."
+  },
+  "waf_custom_rules": [
+    {
+      "name": "BiConnect - Block Sensitive Files",
+      "action": "block",
+      "enabled": true,
+      "expression": "(http.host in {\"api.biconnect.click\" \"admin.biconnect.click\"} and (lower(http.request.uri.path) contains \"/.env\" or lower(http.request.uri.path) contains \"/.git/\" or lower(http.request.uri.path) contains \"/.svn/\" or lower(http.request.uri.path) contains \"/.ssh/\" or lower(http.request.uri.path) contains \"/.aws/\" or lower(http.request.uri.path) contains \"/wp-config.php\"))",
+      "purpose": "Block common secret/VCS/config file probes before origin (case-insensitive); check existing custom rules first to avoid duplication."
+    },
+    {
+      "name": "BiConnect - Block Unsafe Methods",
+      "action": "block",
+      "enabled": true,
+      "expression": "(http.host in {\"api.biconnect.click\" \"admin.biconnect.click\"} and http.request.method in {\"TRACE\" \"TRACK\" \"CONNECT\"})",
+      "purpose": "Block unsupported diagnostic or proxy-tunnel HTTP methods at Cloudflare Edge."
+    },
+    {
+      "name": "BiConnect - Block Restricted Paths on API Host",
+      "action": "block",
+      "enabled": true,
+      "expression": "(http.host eq \"api.biconnect.click\" and (starts_with(lower(http.request.uri.path), \"/admin\") or starts_with(lower(http.request.uri.path), \"/api/admin\") or starts_with(lower(http.request.uri.path), \"/docs\") or starts_with(lower(http.request.uri.path), \"/redoc\") or lower(http.request.uri.path) eq \"/openapi.json\" or starts_with(lower(http.request.uri.path), \"/ready\") or starts_with(lower(http.request.uri.path), \"/bot\") or starts_with(lower(http.request.uri.path), \"/ruijie\") or starts_with(lower(http.request.uri.path), \"/doku/mock\") or starts_with(lower(http.request.uri.path), \"/debug\") or starts_with(lower(http.request.uri.path), \"/metrics\") or starts_with(lower(http.request.uri.path), \"/internal\") or starts_with(lower(http.request.uri.path), \"/config\")))",
+      "purpose": "Edge defense-in-depth matching Nginx :8794 and FastAPI OriginBoundaryMiddleware; reserves 2 of 5 Free WAF slots."
+    }
+  ],
+  "cache_rules": [
+    {
+      "name": "BiConnect - API & Admin API No Cache",
+      "enabled": true,
+      "expression": "(http.host eq \"api.biconnect.click\") or (http.host eq \"admin.biconnect.click\" and starts_with(http.request.uri.path, \"/api/\"))",
+      "action": "set_cache_settings",
+      "action_parameters": {
+        "cache": false
+      },
+      "purpose": "Guarantee dynamic API responses, orders, webhooks, and admin data never enter Cloudflare Edge cache."
+    }
+  ],
+  "rate_limiting_assessment": {
+    "cloudflare_free_rule_applied": false,
+    "verified_login_mechanism": "GET /api/admin/me on admin.biconnect.click with in-memory Authorization: Basic behind Cloudflare Zero Trust Access",
+    "reason": "Stateless HTTP Basic Auth is checked on every /api/admin/* route (not an isolated /auth/login POST), and Cloudflare Free Rate Limiting is fixed to a 10s counting window without 401-only failure counting. Cloudflare Zero Trust Access + FastAPI AdminAuthLimiter (5 failures / 60s -> HTTP 429 Retry-After: 60) + Nginx :8794 limit_req already enforce failure-only lockout without risking false-positive admin lockouts.",
+    "reserved_free_rate_limit_slot": 1
+  }
+}

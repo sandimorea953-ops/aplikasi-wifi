@@ -4,6 +4,7 @@ import { Layout } from './components/Layout'
 import { getPage, normalizePath } from './content/pages'
 import { HomePage } from './features/home/HomePage'
 import { AboutPage, ContactPage, HowPage, PrivacyPage, TermsPage } from './features/pages/InfoPages'
+import { CheckVoucherPage } from './features/pages/CheckVoucherPage'
 import { PackagesPage } from './features/packages/PackagesPage'
 import { OrderDialog } from './features/packages/OrderDialog'
 import type { InternetPackage } from './features/packages/catalog'
@@ -14,6 +15,7 @@ export default function App({ path }: { path: string }) {
   const routes = {
     '/': <HomePage onSelect={setSelected} />,
     '/paket': <PackagesPage onSelect={setSelected} />,
+    '/cek-voucher': <CheckVoucherPage />,
     '/cara-pembelian': <HowPage />,
     '/tentang': <AboutPage />,
     '/kontak': <ContactPage />,

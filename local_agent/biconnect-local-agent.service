@@ -1,0 +1,21 @@
+[Unit]
+Description=BiConnect Local Starlink Read-Only Telemetry Probe Agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=biconnect-agent
+Group=biconnect-agent
+WorkingDirectory=/opt/biconnect-agent
+EnvironmentFile=/etc/biconnect/local-agent.env
+ExecStart=/usr/bin/python3 -m local_agent.agent --interval 15
+Restart=always
+RestartSec=10
+MemoryMax=128M
+CPUQuota=15%
+NoNewPrivileges=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

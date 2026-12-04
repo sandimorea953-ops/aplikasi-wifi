@@ -33,11 +33,13 @@ from app.services.customer_router import CustomerSessionRouter
 
 class PaymentAuthorizationBoundaryTests(unittest.TestCase):
     def setUp(self):
+        from app.core.config import Settings
         self.test_db_path = Path(__file__).resolve().parent / "test_auth_boundary.sqlite"
         if self.test_db_path.exists():
             self.test_db_path.unlink(missing_ok=True)
         self.store = CustomerDataStore(self.test_db_path)
         self.phone = "6281299990001"
+        self._test_settings = Settings(_env_file=None, environment="test", stop_sale_enabled=False)
 
     def tearDown(self):
         if self.test_db_path.exists():
@@ -49,6 +51,7 @@ class PaymentAuthorizationBoundaryTests(unittest.TestCase):
             recipient=self.phone,
             store=self.store,
             allow_simulated_payment=False,
+            settings=self._test_settings,
         )
         self.assertFalse(router.allow_simulated_payment)
 
@@ -93,6 +96,7 @@ class PaymentAuthorizationBoundaryTests(unittest.TestCase):
             recipient=self.phone,
             store=self.store,
             allow_simulated_payment=False,
+            settings=self._test_settings,
         )
 
         # Stage an order
@@ -120,6 +124,7 @@ class PaymentAuthorizationBoundaryTests(unittest.TestCase):
             recipient=self.phone,
             store=self.store,
             allow_simulated_payment=False,
+            settings=self._test_settings,
         )
 
         pkg = get_package_by_code("30HARI_190GB_3HP")
@@ -169,6 +174,7 @@ class PaymentAuthorizationBoundaryTests(unittest.TestCase):
             recipient=self.phone,
             store=self.store,
             allow_simulated_payment=False,
+            settings=self._test_settings,
         )
         pkg = get_package_by_code("14HARI_50GB")
         order = router.stage_package(pkg)

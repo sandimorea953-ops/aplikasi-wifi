@@ -1,0 +1,88 @@
+{
+  "evidence_date": "2026-12-03",
+  "verdict": "BICONNECT_PARTIAL_WITH_BLOCKERS",
+  "safety": {
+    "vps_modified": false,
+    "live_whatsapp_messages_sent": false,
+    "whatsapp_credentials_accessed": false,
+    "real_payments_or_vouchers_created": false,
+    "production_database_migrated": false,
+    "live_baileys_authorized": false
+  },
+  "tests": {
+    "backend_full": {
+      "status": "PASS",
+      "passed": 1214,
+      "failed": 0,
+      "skipped": 284,
+      "subtests_passed": 96,
+      "warnings": 2,
+      "environment": "isolated Linux Python 3.12 test image",
+      "duration_seconds": 365.72
+    },
+    "adapter": {
+      "status": "PASS",
+      "passed": 57,
+      "failed": 0,
+      "skipped": 0
+    },
+    "typescript_strict_build": {
+      "status": "PASS"
+    },
+    "adapter_release": {
+      "status": "PASS",
+      "runtime": "Node.js 24.21.0",
+      "offline_install": true,
+      "manifest_integrity": true,
+      "mock_startup_shutdown_cycles": 2,
+      "credentials_or_sessions_included": false,
+      "sha256": "3295a1a2b211ef6e43c712767320eb22a6aa791b1af570d89e56a0c619fec6b1"
+    },
+    "public_web_build": {
+      "status": "PASS"
+    },
+    "public_web_catalog": {
+      "status": "PASS",
+      "packages_matched": 10
+    },
+    "public_web_browser": {
+      "status": "PASS",
+      "passed": 57,
+      "failed": 0
+    },
+    "public_web_unit": {
+      "status": "PASS",
+      "passed": 4,
+      "failed": 0
+    },
+    "admin_dashboard_build": {
+      "status": "PASS"
+    },
+    "mock_soak_15m": {
+      "status": "NOT_RUN"
+    },
+    "mock_soak_1h": {
+      "status": "NOT_RUN"
+    },
+    "mock_soak_6h": {
+      "status": "NOT_RUN"
+    },
+    "mock_soak_24h": {
+      "status": "NOT_RUN"
+    },
+    "live_whatsapp_24h": {
+      "status": "NOT_AUTHORIZED_AND_NOT_RUN"
+    }
+  },
+  "price_idr": {
+    "BOT_30HARI_150GB_1HP": 35000,
+    "BOT_2AKUN_150GB": 150000
+  },
+  "unresolved": [
+    "No timed MOCK soak was executed against independently provisioned local backend and adapter services.",
+    "No 24-hour stability or live WhatsApp observation exists.",
+    "The M57 release candidate was not deployed to the VPS.",
+    "Production backend-adapter integration and database migration remain behind separate approval gates.",
+    "Session ownership and encrypted backup readiness were not re-probed in M57."
+  ]
+}

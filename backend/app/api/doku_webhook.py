@@ -157,6 +157,20 @@ def process_checkout_notification(
         logger.warning(f"Rejected webhook for terminal/non-payable order {order_id} ({order.order_status.value})")
         raise HTTPException(409, f"Order {order_id} is in terminal state {order.order_status.value}")
 
+    if order.payment_expired_at:
+        try:
+            expiry = datetime.fromisoformat(order.payment_expired_at.replace("Z", "+00:00"))
+            if expiry.tzinfo is None:
+                raise ValueError("Timezone is required")
+        except (AttributeError, TypeError, ValueError) as exc:
+            logger.error("Order %s has an invalid payment expiration timestamp", order_id)
+            raise HTTPException(409, "Order payment expiration is invalid") from exc
+        if expiry.astimezone(timezone.utc) <= datetime.now(timezone.utc):
+            expired_order = order.with_status(OrderStatus.CANCELLED, PaymentStatus.EXPIRED)
+            store.save_order(expired_order)
+            logger.warning("Rejected DOKU webhook for expired order %s", order_id)
+            raise HTTPException(409, "Order payment window has expired")
+
     # Only SUCCESS marks order PAID
     if tx_status != "SUCCESS":
         logger.warning(f"Non-success status received ({tx_status}) for order {order_id}. Ignored.")

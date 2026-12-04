@@ -1,0 +1,32 @@
+[Unit]
+Description=BiConnect FastAPI Backend API (127.0.0.1:8792)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=biconnect
+Group=biconnect
+WorkingDirectory=/opt/biconnect/current/backend
+Environment="PYTHONPATH=/opt/biconnect/current/backend"
+UMask=0077
+Environment="PYTHONDONTWRITEBYTECODE=1"
+Environment="BICONNECT_EMBEDDED_WORKER=false"
+EnvironmentFile=/etc/biconnect/biconnect.env
+ExecStart=/opt/biconnect/venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8792 --workers 1 --proxy-headers --forwarded-allow-ips=127.0.0.1 --timeout-keep-alive 30 --log-level info
+Restart=always
+RestartSec=5
+KillMode=mixed
+TimeoutStopSec=20
+LimitNOFILE=65535
+MemoryMax=512M
+CPUQuota=120%
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/biconnect /var/log/biconnect /opt/biconnect/shared/.private
+
+[Install]
+WantedBy=multi-user.target

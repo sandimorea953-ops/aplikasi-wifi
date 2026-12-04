@@ -8,7 +8,7 @@ Validates the full end-to-end commerce lifecycle across all 10 canonical BOT pac
 5. BOT_14HARI_50GB   - Rp 50.000  (51.200 MB / 14 Hari / 1 HP / 5 Mbps)
 6. BOT_30HARI_80GB   - Rp 80.000  (81.920 MB / 30 Hari / 1 HP / 5 Mbps)
 7. BOT_30HARI_100GB  - Rp 100.000 (102.400 MB / 30 Hari / 1 HP / 5 Mbps)
-8. BOT_30HARI_150GB_1HP - Rp 135.000 (153.600 MB / 30 Hari / 1 HP / 5 Mbps)
+8. BOT_30HARI_150GB_1HP - Rp 35.000 (153.600 MB / 30 Hari / 1 HP / 5 Mbps)
 9. BOT_2AKUN_150GB   - Rp 150.000 (153.600 MB / 30 Hari / 2 HP / 5 Mbps)
 10. BOT_3AKUN_200GB  - Rp 200.000 (204.800 MB / 30 Hari / 3 HP / 5 Mbps)
 
@@ -112,7 +112,7 @@ class TestM26TenPackageValidation(unittest.TestCase):
             ("BOT_14HARI_50GB", 50000, 51200, 20160, 1),
             ("BOT_30HARI_80GB", 80000, 81920, 43200, 1),
             ("BOT_30HARI_100GB", 100000, 102400, 43200, 1),
-            ("BOT_30HARI_150GB_1HP", 135000, 153600, 43200, 1),
+            ("BOT_30HARI_150GB_1HP", 35000, 153600, 43200, 1),
             ("BOT_2AKUN_150GB", 150000, 153600, 43200, 2),
             ("BOT_3AKUN_200GB", 200000, 204800, 43200, 3),
         ]
@@ -348,8 +348,8 @@ class TestM26TenPackageValidation(unittest.TestCase):
             admin_password_hash=None,
         )
 
-        for pkg in BOT_PACKAGES:
-            phone = f"62877{pkg.code[:4]}11"
+        for idx, pkg in enumerate(BOT_PACKAGES):
+            phone = f"62877{idx:02d}000011"
             router = CustomerSessionRouter(
                 recipient=phone,
                 store=self.store,

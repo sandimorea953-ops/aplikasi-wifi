@@ -43,6 +43,7 @@ def run_tests():
     total_passed = 0
     total_failures = 0
     total_errors = 0
+    total_module_import_errors = 0
     total_skipped = 0
     all_failure_details = []
     all_error_details = []
@@ -57,13 +58,18 @@ def run_tests():
         os.environ["BICONNECT_DOKU_MODE"] = "sandbox"
         os.environ["BICONNECT_RUIJIE_MODE"] = "mock"
         os.environ["BICONNECT_LIVE_WRITES_DISABLED"] = "true"
+        try:
+            from app.services.whatsapp_simulator_service import WhatsAppSimulatorService
+            WhatsAppSimulatorService.reset_instance()
+        except Exception:
+            pass
         
         try:
             suite = loader.loadTestsFromName(mod_name)
         except Exception as e:
             print(f"[{idx:3d}/{total_modules}] {mod_name} ... IMPORT_ERROR: {e}")
             sys.stdout.flush()
-            total_errors += 1
+            total_module_import_errors += 1
             all_error_details.append((mod_name, str(e)))
             continue
             
@@ -76,11 +82,11 @@ def run_tests():
         m_skipped = len(result.skipped)
         m_failures = len(result.failures)
         m_errors = len(result.errors)
-        m_passed = m_executed - m_failures - m_errors
-        m_discovered = m_executed + m_skipped
+        m_passed = m_executed - m_skipped - m_failures - m_errors
+        m_discovered = m_executed
         
         total_discovered += m_discovered
-        total_executed += m_executed
+        total_executed += m_executed - m_skipped
         total_passed += m_passed
         total_skipped += m_skipped
         total_failures += m_failures
@@ -107,12 +113,13 @@ def run_tests():
     print(f" PASSED:      {total_passed}")
     print(f" FAILED:      {total_failures}")
     print(f" ERRORS:      {total_errors}")
-    print(f" SKIPPED:     {total_skipped} (Architectural PostgreSQL companion skips)")
+    print(f" IMPORT ERRORS: {total_module_import_errors}")
+    print(f" SKIPPED:     {total_skipped}")
     print(f" ELAPSED:     {total_elapsed:.2f} seconds")
     print("=" * 60)
     sys.stdout.flush()
 
-    if total_failures > 0 or total_errors > 0:
+    if total_failures > 0 or total_errors > 0 or total_module_import_errors > 0:
         print("\nFAILURES / ERRORS:")
         for test, trace in all_failure_details:
             print(f"[FAIL] {test}:\n{trace}\n")

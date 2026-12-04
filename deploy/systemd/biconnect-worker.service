@@ -1,0 +1,30 @@
+[Unit]
+Description=BiConnect Durable Notification Outbox & Reminder Worker
+After=network-online.target biconnect-backend.service
+Requires=biconnect-backend.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=biconnect
+Group=biconnect
+WorkingDirectory=/opt/biconnect/current/backend
+Environment="PYTHONPATH=/opt/biconnect/current/backend"
+UMask=0077
+Environment="PYTHONDONTWRITEBYTECODE=1"
+EnvironmentFile=/etc/biconnect/biconnect.env
+ExecStart=/opt/biconnect/venv/bin/python /opt/biconnect/current/backend/scripts/run_biconnect_worker.py
+Restart=always
+RestartSec=5
+KillMode=mixed
+TimeoutStopSec=20
+MemoryMax=256M
+CPUQuota=40%
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/biconnect /var/log/biconnect /opt/biconnect/shared/.private
+
+[Install]
+WantedBy=multi-user.target

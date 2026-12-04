@@ -41,6 +41,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 application.state.reminder_worker = worker
             except Exception as exc:
                 startup_logger.warning("Embedded reminder worker failed to start cleanly: %s", type(exc).__name__)
+        if config.baileys_bot_catalog_enabled:
+            try:
+                from pathlib import Path
+                from app.domain.customer_store import CustomerDataStore
+                from app.services.baileys_catalog_lifecycle import BaileysCatalogLifecycleManager
+                mgr = BaileysCatalogLifecycleManager(
+                    settings=config,
+                    store=CustomerDataStore(db_path=getattr(config, "vault_db_path", None)),
+                    repo_root=Path(__file__).resolve().parents[2],
+                )
+                application.state.baileys_lifecycle = mgr
+                mgr.recover_on_restart()
+            except Exception as exc:
+                startup_logger.warning("Baileys catalog restart recovery skipped: %s", type(exc).__name__)
         yield
         if config.environment != "test":
             worker = getattr(application.state, "reminder_worker", None)
@@ -61,6 +75,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     configure_database(application, config)
     application.include_router(router)
     application.include_router(orders_router)
+    from app.api.customer_checkout import router as customer_checkout_router
+    application.include_router(customer_checkout_router, include_in_schema=False)
     payments = FastAPI(title="BiConnect QRIS Sandbox", version="0.3.0", docs_url=docs_path, redoc_url=redoc_path, openapi_url=openapi_path)
     payments.state = application.state
     payments.include_router(payments_router)
@@ -144,6 +160,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     from app.api.api_co_id_webhook import router as api_co_id_webhook_router
     application.include_router(api_co_id_webhook_router)
     bot_app.include_router(api_co_id_webhook_router)
+    from app.api.direct_adapter_webhook import router as direct_adapter_webhook_router
+    application.include_router(direct_adapter_webhook_router)
+    from app.api.whatsapp_health import router as whatsapp_health_router
+    application.include_router(whatsapp_health_router)
+    if config.environment != "production":
+        from app.api.staging_webhook import router as staging_webhook_router
+        application.include_router(staging_webhook_router, include_in_schema=False)
     bot_app.middleware("http")(admin_headers)
     bot_app.exception_handler(RequestValidationError)(admin_validation_error)
     application.mount("/bot",bot_app)

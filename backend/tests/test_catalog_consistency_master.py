@@ -3,7 +3,7 @@
 Verifies:
 1. Strict partition between Historical Legacy (8 packages) and Active BOT (10 packages).
 2. Exact parameters for all 10 BOT packages matching Ruijie Cloud live invariants.
-3. Crucial business invariant: BOT_30HARI_150GB_1HP is strictly Rp135.000 per operator M27 authoritative price correction.
+3. Current approved price: BOT_30HARI_150GB_1HP is Rp35.000 per M57; historical order snapshots remain immutable.
 4. Multi-device aliases resolve deterministically:
    - BOT_30HARI_150GB_2HP -> BOT_2AKUN_150GB (Rp150.000, 2 HP shared)
    - BOT_30HARI_200GB_3HP -> BOT_3AKUN_200GB (Rp200.000, 3 HP shared)
@@ -11,7 +11,21 @@ Verifies:
 6. Rate limit invariance: exactly 5 Mbps for all packages.
 7. Admin API catalog parameter resolution (/packages?catalog=BOT vs /packages?catalog=ALL).
 """
+import os
+from pathlib import Path
+import sys
 import unittest
+
+_BACKEND_DIR = Path(__file__).resolve().parents[1]
+_APP_DIR = _BACKEND_DIR / "app"
+_VENV_PACKAGES = _BACKEND_DIR / ".venv" / "Lib" / "site-packages"
+
+if str(_BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(_BACKEND_DIR))
+if str(_APP_DIR) not in sys.path:
+    sys.path.insert(0, str(_APP_DIR))
+if _VENV_PACKAGES.is_dir() and str(_VENV_PACKAGES) not in sys.path:
+    sys.path.insert(0, str(_VENV_PACKAGES))
 
 from app.domain.packages import (
     PACKAGES,
@@ -114,7 +128,7 @@ class MasterCatalogConsistencyTests(unittest.TestCase):
                 "user_group_id": 430317,
             },
             "BOT_30HARI_150GB_1HP": {
-                "price_idr": 135000,  # CRITICAL INVARIANT: Approved operator price Rp135.000 (M27 correction)
+                "price_idr": 35000,  # Current approved M57 price
                 "quota_mb": 153600,
                 "duration_minutes": 43200,
                 "max_devices": 1,
@@ -157,10 +171,10 @@ class MasterCatalogConsistencyTests(unittest.TestCase):
             self.assertEqual(len(pkg.auth_profile_id), 32, f"{code} auth_profile_id must be 32 chars")
 
     def test_03_crucial_150gb_pricing_invariant(self):
-        """Enforce that 150GB 1HP package is strictly Rp135.000 and not overwritten with Rp150.000."""
+        """Enforce the current Rp35.000 one-device price and distinct Rp150.000 two-device price."""
         pkg = get_package_by_code("BOT_30HARI_150GB_1HP")
         self.assertIsNotNone(pkg)
-        self.assertEqual(pkg.price_idr, 135000, "BOT_30HARI_150GB_1HP must be Rp135.000 (M27 operator authoritative tariff)")
+        self.assertEqual(pkg.price_idr, 35000, "BOT_30HARI_150GB_1HP must match current M57 price")
         self.assertEqual(pkg.max_devices, 1, "BOT_30HARI_150GB_1HP must be single-device (1 HP)")
         self.assertFalse(pkg.shared_quota, "BOT_30HARI_150GB_1HP must not have shared quota")
 
@@ -186,6 +200,9 @@ class MasterCatalogConsistencyTests(unittest.TestCase):
             "bot_150gb": "BOT_30HARI_150GB_1HP",
             "bot_2akun": "BOT_2AKUN_150GB",
             "bot_3akun": "BOT_3AKUN_200GB",
+            "BOT_24JAM": "BOT_1HARI_5GB",
+            "24JAM": "BOT_1HARI_5GB",
+            "bot_24jam": "BOT_1HARI_5GB",
         }
 
         for alias, canonical in aliases_to_test.items():
@@ -206,15 +223,15 @@ class MasterCatalogConsistencyTests(unittest.TestCase):
         self.assertEqual(bot_3hp.price_idr, 200000)
 
     def test_06_order_snapshot_pricing_integrity(self):
-        """Verify that newly created orders adopt the authoritative Rp135.000 price while preserving historical snapshots."""
+        """Verify new orders use the current M57 price while preserving historical snapshots."""
         pkg_1hp = get_package_by_code("BOT_30HARI_150GB_1HP")
         self.assertIsNotNone(pkg_1hp)
-        self.assertEqual(pkg_1hp.price_idr, 135000)
+        self.assertEqual(pkg_1hp.price_idr, 35000)
 
         # 1. New Order Creation
         order_new = OrderSnapshot.from_package(pkg_1hp, "62895618314660")
         self.assertEqual(order_new.package_code, "BOT_30HARI_150GB_1HP")
-        self.assertEqual(order_new.price_idr, 135000, "New order must snapshot authoritative Rp135.000 price")
+        self.assertEqual(order_new.price_idr, 35000, "New order must snapshot the current Rp35.000 price")
         self.assertEqual(order_new.quota_mb, 153600)
         self.assertEqual(order_new.max_devices, 1)
 
@@ -245,24 +262,24 @@ class MasterCatalogConsistencyTests(unittest.TestCase):
         self.assertEqual(historical_order.price_idr, 35000, "Historical order snapshot must retain original purchase price")
 
     def test_07_payment_mismatch_and_reconciliation_security(self):
-        """Verify that underpayments (e.g. paying old Rp35.000 on new Rp135.000 order) fail closed with FulfillmentMismatchError."""
+        """Verify that payment attempts using the superseded Rp135.000 price fail closed."""
         pkg = get_package_by_code("BOT_30HARI_150GB_1HP")
         order = OrderSnapshot.from_package(pkg, "62895618314660")
-        self.assertEqual(order.price_idr, 135000)
+        self.assertEqual(order.price_idr, 35000)
 
-        # 1. Underpayment: Customer attempts to pay old promo Rp35.000 on new order
+        # 1. Mismatched payment: customer attempts the superseded Rp135.000 amount
         with self.assertRaises(FulfillmentMismatchError) as ctx:
-            validate_payment_amount(order, 35000)
+            validate_payment_amount(order, 135000)
         self.assertIn("Payment amount mismatch", str(ctx.exception))
-        self.assertIn("order requires Rp135,000", str(ctx.exception))
-        self.assertIn("received Rp35,000", str(ctx.exception))
+        self.assertIn("order requires Rp35,000", str(ctx.exception))
+        self.assertIn("received Rp135,000", str(ctx.exception))
 
         # 2. Overpayment or arbitrary wrong amount
         with self.assertRaises(FulfillmentMismatchError):
             validate_payment_amount(order, 150000)
 
         # 3. Exact payment succeeds
-        self.assertTrue(validate_payment_amount(order, 135000))
+        self.assertTrue(validate_payment_amount(order, 35000))
 
         # 4. Voucher fulfillment validation: authentic matching voucher
         import dataclasses
@@ -273,6 +290,37 @@ class MasterCatalogConsistencyTests(unittest.TestCase):
         mismatched_voucher = dataclasses.replace(matching_voucher, max_devices=2)  # Wrong device count (2 HP instead of 1 HP)
         with self.assertRaises(FulfillmentMismatchError):
             validate_order_fulfillment(order, mismatched_voucher)
+
+    def test_08_reconcile_bot_24jam_vs_1hari_blocked_due_to_quota_conflict(self):
+        """Enforce that BOT_24JAM_6GB is blocked due to quota entitlement conflict,
+        while BOT_24JAM safely resolves to BOT_1HARI_5GB at Rp10.000.
+        """
+        from app.domain.packages import is_package_blocked
+        # 1. BOT_24JAM_6GB must be marked BLOCKED to prevent customer entitlement violations
+        is_blocked, reason = is_package_blocked("BOT_24JAM_6GB")
+        self.assertTrue(is_blocked)
+        self.assertIn("6GB", reason)
+        self.assertIn("BOT_1HARI_5GB", reason)
+        self.assertIsNone(get_package_by_code("BOT_24JAM_6GB"))
+
+        # Case-insensitive / whitespace variations also blocked
+        is_blocked_lower, _ = is_package_blocked("bot_24jam_6gb")
+        self.assertTrue(is_blocked_lower)
+        self.assertIsNone(get_package_by_code("bot_24jam_6gb"))
+
+        # 2. BOT_24JAM (without the 6GB claim) resolves to canonical BOT_1HARI_5GB at Rp10.000
+        pkg_alias = get_package_by_code("BOT_24JAM")
+        pkg_canonical = get_package_by_code("BOT_1HARI_5GB")
+
+        self.assertIsNotNone(pkg_alias)
+        self.assertIsNotNone(pkg_canonical)
+        self.assertEqual(pkg_alias.code, "BOT_1HARI_5GB")
+        self.assertEqual(pkg_alias.price_idr, 10000)
+        self.assertEqual(pkg_alias.duration_minutes, 1440)
+        self.assertEqual(pkg_alias.max_devices, 1)
+        self.assertEqual(pkg_alias.user_group_id, 741675)
+        self.assertEqual(pkg_alias.auth_profile_id, "96141211864576049075804115818652")
+
 
 
 if __name__ == "__main__":

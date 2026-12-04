@@ -27,12 +27,15 @@ Survives process restarts, crash-resilient, thread-safe SQLite backend.
 from contextlib import contextmanager
 
 from datetime import datetime, timedelta, timezone
+from enum import Enum
+import hmac
 
 import json
 import logging
 import os
 
 from pathlib import Path
+import secrets
 
 import sqlite3
 import sys
@@ -120,7 +123,34 @@ class UnbindTicketStatus:
     MOCK_UNBOUND = "MOCK_UNBOUND"
 
 
+class NotificationOutboxStatus(str, Enum):
+    """Authoritative notification outbox delivery lifecycle states (Phase 5)."""
+    PENDING = "PENDING"
+    CLAIMED = "CLAIMED"
+    SENDING = "SENDING"  # Backward-compatible alias for CLAIMED
+    SUBMITTED = "SUBMITTED"
+    SENT = "SENT"
+    DELIVERED = "DELIVERED"
+    READ = "READ"
+    FAILED_RETRYABLE = "FAILED_RETRYABLE"
+    FAILED_FINAL = "FAILED_FINAL"
+    FAILED = "FAILED"  # Backward-compatible alias for FAILED_FINAL
+    UNKNOWN = "UNKNOWN"
 
+
+VALID_OUTBOX_TRANSITIONS: dict[str, set[str]] = {
+    "PENDING": {"CLAIMED", "SENDING", "SUBMITTED", "FAILED", "FAILED_FINAL", "FAILED_RETRYABLE"},
+    "CLAIMED": {"SUBMITTED", "SENT", "DELIVERED", "READ", "FAILED_RETRYABLE", "FAILED_FINAL", "FAILED", "PENDING", "UNKNOWN"},
+    "SENDING": {"SUBMITTED", "SENT", "DELIVERED", "READ", "FAILED_RETRYABLE", "FAILED_FINAL", "FAILED", "PENDING", "UNKNOWN"},
+    "SUBMITTED": {"SENT", "DELIVERED", "READ", "FAILED_RETRYABLE", "FAILED_FINAL", "FAILED", "UNKNOWN"},
+    "SENT": {"DELIVERED", "READ", "FAILED_FINAL", "FAILED_RETRYABLE", "UNKNOWN"},
+    "DELIVERED": {"READ"},
+    "READ": set(),
+    "FAILED_RETRYABLE": {"PENDING", "CLAIMED", "SENDING", "FAILED_FINAL", "FAILED"},
+    "FAILED_FINAL": set(),
+    "FAILED": set(),
+    "UNKNOWN": {"SENT", "DELIVERED", "READ", "FAILED_RETRYABLE", "FAILED_FINAL", "FAILED", "PENDING"},
+}
 
 
 class CustomerDataStore:
@@ -154,11 +184,23 @@ class CustomerDataStore:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self.busy_timeout_ms = max(1000, min(60000, int(os.getenv("BICONNECT_SQLITE_BUSY_TIMEOUT_MS", "10000"))))
         self.wal_enabled = os.getenv("BICONNECT_SQLITE_WAL_ENABLED", "true").lower() == "true"
-        self.store_secret = (
+        explicit_secret = (
             os.getenv("BICONNECT_VOUCHER_ENCRYPTION_KEY")
             or os.getenv("BICONNECT_VAULT_SECRET")
-            or "biconnect_vault_salt_2026"
-        )
+            or ""
+        ).strip()
+        env_name = os.getenv("BICONNECT_ENVIRONMENT", "development").strip().lower()
+        insecure_defaults = {
+            "biconnect_vault_salt_2026",
+            "biconnect-default-master-secret-2026",
+        }
+        if env_name not in ("development", "test"):
+            if not explicit_secret or explicit_secret in insecure_defaults or len(explicit_secret) < 16:
+                raise RuntimeError(
+                    "SECURITY_ERROR: Non-development environments require an explicit non-default "
+                    "BICONNECT_VOUCHER_ENCRYPTION_KEY or BICONNECT_VAULT_SECRET (>= 16 chars)."
+                )
+        self.store_secret = explicit_secret or "biconnect_vault_salt_2026"
         self._init_schema()
 
 
@@ -515,6 +557,21 @@ class CustomerDataStore:
                 );
                 CREATE INDEX IF NOT EXISTS ix_wamid_dedup_created ON inbound_wamid_dedup (created_epoch);
 
+                CREATE TABLE IF NOT EXISTS direct_adapter_inbound_events (
+                    message_id TEXT PRIMARY KEY,
+                    customer_phone TEXT NOT NULL,
+                    payload_hash TEXT NOT NULL,
+                    status TEXT NOT NULL CHECK (status IN ('PROCESSING', 'COMPLETED', 'AMBIGUOUS')),
+                    claim_token TEXT,
+                    created_epoch REAL NOT NULL,
+                    updated_epoch REAL NOT NULL,
+                    expires_epoch REAL NOT NULL,
+                    response_json TEXT,
+                    error_code TEXT
+                );
+                CREATE INDEX IF NOT EXISTS ix_direct_adapter_inbound_expiry
+                    ON direct_adapter_inbound_events (expires_epoch);
+
                 CREATE TABLE IF NOT EXISTS worker_heartbeats (
                     worker_name TEXT PRIMARY KEY,
                     status TEXT NOT NULL,
@@ -546,6 +603,16 @@ class CustomerDataStore:
                 add_column(conn, "notification_outbox", col)
             conn.execute("CREATE INDEX IF NOT EXISTS ix_outbox_idempotent ON notification_outbox (idempotent_key)")
 
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS order_retrieval_tokens (
+                    order_id TEXT PRIMARY KEY,
+                    retrieval_token TEXT NOT NULL,
+                    expires_at TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                )
+            """)
+            conn.execute("CREATE INDEX IF NOT EXISTS ix_retrieval_tokens_token ON order_retrieval_tokens (retrieval_token)")
+
 
 
 
@@ -557,12 +624,35 @@ class CustomerDataStore:
 
     def save_order(self, order: OrderSnapshot):
         with self._get_connection() as conn:
-            cursor = conn.execute("PRAGMA table_info(customer_orders);")
-            columns = [c[1] for c in cursor.fetchall()]
-            has_payment_url = "payment_url" in columns
+            self._save_order_with_connection(conn, order)
 
-            if has_payment_url:
-                conn.execute("""
+    def create_order_if_unpaid_for_customer_package(
+        self,
+        order: OrderSnapshot,
+    ) -> tuple[OrderSnapshot, bool]:
+        clean_phone = "".join(filter(str.isdigit, order.customer_phone))
+        with self._get_connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                """SELECT * FROM customer_orders
+                   WHERE customer_phone = ? AND package_code = ?
+                     AND payment_status IN ('UNPAID', 'WAITING_CONFIRMATION')
+                     AND order_status = 'WAITING_PAYMENT'
+                   ORDER BY created_at DESC, rowid DESC LIMIT 1""",
+                (clean_phone, order.package_code),
+            ).fetchone()
+            if row:
+                return self._row_to_order(row), False
+            self._save_order_with_connection(conn, order)
+        return order, True
+
+    def _save_order_with_connection(self, conn: sqlite3.Connection, order: OrderSnapshot) -> None:
+        cursor = conn.execute("PRAGMA table_info(customer_orders);")
+        columns = [c[1] for c in cursor.fetchall()]
+        has_payment_url = "payment_url" in columns
+
+        if has_payment_url:
+            conn.execute("""
                     INSERT INTO customer_orders (
                         order_id, customer_phone, package_code, package_name,
                         quota_mb, quota_bytes, duration_minutes, duration_seconds,
@@ -591,8 +681,8 @@ class CustomerDataStore:
                     order.payment_expired_at,
                     getattr(order, "payment_url", None),
                 ))
-            else:
-                conn.execute("""
+        else:
+            conn.execute("""
                     INSERT INTO customer_orders (
                         order_id, customer_phone, package_code, package_name,
                         quota_mb, quota_bytes, duration_minutes, duration_seconds,
@@ -620,35 +710,35 @@ class CustomerDataStore:
                     order.payment_expired_at,
                 ))
 
-            is_cancelled_or_expired = (
-                order.order_status == OrderStatus.CANCELLED
-                or getattr(order.payment_status, "value", str(order.payment_status)) in ("EXPIRED", "FAILED")
-            )
-            is_verified_paid = (
-                order.order_status in (OrderStatus.PAID, OrderStatus.FULFILLED)
-                or getattr(order.payment_status, "value", str(order.payment_status)) in ("PAID", "SUCCESS", "SETTLED")
-            )
-            if is_cancelled_or_expired and not is_verified_paid:
-                try:
-                    res_row = conn.execute(
-                        "SELECT inventory_id, package_code FROM real_voucher_inventory WHERE assigned_order_id = ? AND status = 'RESERVED'",
-                        (order.order_id,)
-                    ).fetchone()
-                    if res_row:
-                        now_iso = datetime.now(timezone.utc).isoformat()
-                        conn.execute(
-                            "UPDATE real_voucher_inventory SET status = 'AVAILABLE', assigned_order_id = NULL, assigned_phone = NULL, reserved_at = NULL WHERE inventory_id = ?",
-                            (res_row["inventory_id"],)
-                        )
-                        ledger_id = f"LED-{uuid.uuid4().hex[:12].upper()}"
-                        conn.execute("""
+        is_cancelled_or_expired = (
+            order.order_status == OrderStatus.CANCELLED
+            or getattr(order.payment_status, "value", str(order.payment_status)) in ("EXPIRED", "FAILED")
+        )
+        is_verified_paid = (
+            order.order_status in (OrderStatus.PAID, OrderStatus.FULFILLED)
+            or getattr(order.payment_status, "value", str(order.payment_status)) in ("PAID", "SUCCESS", "SETTLED")
+        )
+        if is_cancelled_or_expired and not is_verified_paid:
+            try:
+                res_row = conn.execute(
+                    "SELECT inventory_id, package_code FROM real_voucher_inventory WHERE assigned_order_id = ? AND status = 'RESERVED'",
+                    (order.order_id,)
+                ).fetchone()
+                if res_row:
+                    now_iso = datetime.now(timezone.utc).isoformat()
+                    conn.execute(
+                        "UPDATE real_voucher_inventory SET status = 'AVAILABLE', assigned_order_id = NULL, assigned_phone = NULL, reserved_at = NULL WHERE inventory_id = ?",
+                        (res_row["inventory_id"],)
+                    )
+                    ledger_id = f"LED-{uuid.uuid4().hex[:12].upper()}"
+                    conn.execute("""
                             INSERT INTO inventory_audit_ledger (
                                 ledger_id, inventory_id, package_code, action,
                                 before_status, after_status, order_id, reason, created_at
                             ) VALUES (?, ?, ?, 'RELEASE', 'RESERVED', 'AVAILABLE', ?, ?, ?)
                         """, (ledger_id, res_row["inventory_id"], res_row["package_code"], order.order_id, f"ORDER_{order.order_status.value}", now_iso))
-                except sqlite3.OperationalError:
-                    pass
+            except sqlite3.OperationalError:
+                pass
 
     def release_reservation_for_order(self, order_id: str, reason: str = "ORDER_CANCELLED_OR_EXPIRED") -> bool:
         """Releases any active RESERVED inventory voucher for an order back to AVAILABLE."""
@@ -714,7 +804,7 @@ class CustomerDataStore:
 
             row = conn.execute(
 
-                "SELECT * FROM customer_orders WHERE customer_phone = ? ORDER BY created_at DESC LIMIT 1",
+                "SELECT * FROM customer_orders WHERE customer_phone = ? ORDER BY created_at DESC, rowid DESC LIMIT 1",
 
                 (clean,)
 
@@ -726,30 +816,84 @@ class CustomerDataStore:
 
             return self._row_to_order(row)
 
+    def create_order_retrieval_token(self, order_id: str, ttl_seconds: int = 86400) -> tuple[str, str]:
+        """Generates and persists a cryptographically secure retrieval token for an order.
+        
+        Returns: (retrieval_token, expires_at_iso)
+        """
+        token = secrets.token_urlsafe(32)
+        now = datetime.now(timezone.utc)
+        expires_at = (now + timedelta(seconds=ttl_seconds)).isoformat()
+        created_at = now.isoformat()
+        with self._get_connection() as conn:
+            conn.execute("""
+                INSERT INTO order_retrieval_tokens (order_id, retrieval_token, expires_at, created_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(order_id) DO UPDATE SET
+                    retrieval_token=excluded.retrieval_token,
+                    expires_at=excluded.expires_at,
+                    created_at=excluded.created_at
+            """, (order_id, token, expires_at, created_at))
+        return token, expires_at
 
+    def validate_order_retrieval_token(self, order_id: str, token: str | None) -> tuple[bool, str]:
+        """Validates a retrieval token against the order's stored token.
+        
+        Returns: (is_valid, reason)
+        """
+        if not token or not str(token).strip():
+            return False, "TOKEN_MISSING"
+        with self._get_connection() as conn:
+            row = conn.execute("""
+                SELECT retrieval_token, expires_at FROM order_retrieval_tokens
+                WHERE order_id = ?
+            """, (order_id,)).fetchone()
+            if not row:
+                return False, "TOKEN_NOT_FOUND"
+            expected_token = row["retrieval_token"]
+            expires_at_str = row["expires_at"]
+            if not hmac.compare_digest(str(token).strip(), str(expected_token)):
+                return False, "TOKEN_MISMATCH"
+            try:
+                exp_dt = datetime.fromisoformat(expires_at_str)
+                if datetime.now(timezone.utc) > exp_dt:
+                    return False, "TOKEN_EXPIRED"
+            except Exception:
+                return False, "INVALID_EXPIRATION"
+            return True, "VALID"
+
+    def get_order_by_retrieval_token(self, token: str | None) -> tuple[OrderSnapshot | None, str]:
+        """Finds an order by its retrieval token with expiration validation."""
+        if not token or not str(token).strip():
+            return None, "TOKEN_MISSING"
+        with self._get_connection() as conn:
+            row = conn.execute("""
+                SELECT order_id, expires_at FROM order_retrieval_tokens
+                WHERE retrieval_token = ?
+            """, (str(token).strip(),)).fetchone()
+            if not row:
+                return None, "TOKEN_NOT_FOUND"
+            expires_at_str = row["expires_at"]
+            try:
+                exp_dt = datetime.fromisoformat(expires_at_str)
+                if datetime.now(timezone.utc) > exp_dt:
+                    return None, "TOKEN_EXPIRED"
+            except Exception:
+                return None, "INVALID_EXPIRATION"
+            order = self.get_order(row["order_id"])
+            return order, "VALID"
 
     def get_last_successful_order(self, customer_phone: str) -> OrderSnapshot | None:
-
         clean = "".join(filter(str.isdigit, customer_phone))
-
         with self._get_connection() as conn:
-
             row = conn.execute(
-
                 """SELECT * FROM customer_orders
-
                    WHERE customer_phone = ? AND order_status IN ('PAID', 'FULFILLED')
-
-                   ORDER BY created_at DESC LIMIT 1""",
-
+                   ORDER BY created_at DESC, rowid DESC LIMIT 1""",
                 (clean,)
-
             ).fetchone()
-
             if not row:
-
                 return None
-
             return self._row_to_order(row)
 
 
@@ -761,10 +905,26 @@ class CustomerDataStore:
             rows = conn.execute(
                 """SELECT * FROM customer_orders
                    WHERE customer_phone = ?
-                   ORDER BY created_at DESC LIMIT ?""",
+                   ORDER BY created_at DESC, rowid DESC LIMIT ?""",
                 (clean, limit),
             ).fetchall()
             return [self._row_to_order(row) for row in rows]
+
+    def get_unpaid_order_for_customer_package(
+        self,
+        customer_phone: str,
+        package_code: str,
+    ) -> OrderSnapshot | None:
+        clean = "".join(filter(str.isdigit, customer_phone))
+        with self._get_connection() as conn:
+            row = conn.execute(
+                """SELECT * FROM customer_orders
+                   WHERE customer_phone = ? AND package_code = ?
+                     AND payment_status = 'UNPAID' AND order_status = 'WAITING_PAYMENT'
+                   ORDER BY created_at DESC, rowid DESC LIMIT 1""",
+                (clean, package_code),
+            ).fetchone()
+            return self._row_to_order(row) if row else None
 
     def _row_to_order(self, row: sqlite3.Row) -> OrderSnapshot:
 
@@ -990,6 +1150,7 @@ class CustomerDataStore:
     def _row_to_voucher(self, row: sqlite3.Row) -> VoucherSnapshot:
         bound = json.loads(row["bound_devices"]) if row["bound_devices"] else []
         pw = row["hotspot_password"] if "hotspot_password" in row.keys() and row["hotspot_password"] else ""
+        oid = row["order_id"] if "order_id" in row.keys() and row["order_id"] else None
         return VoucherSnapshot(
             code=row["code"],
             package_code=row["package_code"],
@@ -1004,6 +1165,7 @@ class CustomerDataStore:
             status=row["status"],
             created_at=datetime.fromisoformat(row["created_at"]),
             hotspot_password=pw,
+            order_id=oid,
         )
 
 
@@ -1898,12 +2060,72 @@ class CustomerDataStore:
                 """, (new_status, next_retries, error[:500], outbox_id))
             return new_status
 
+    def get_notification_by_id(self, outbox_id: str) -> dict[str, Any] | None:
+        """Retrieves an outbox entry by its ID."""
+        with self._get_connection() as conn:
+            row = conn.execute("SELECT * FROM notification_outbox WHERE outbox_id = ?", (outbox_id,)).fetchone()
+            if not row:
+                return None
+            d = dict(row)
+            try:
+                d["payload"] = json.loads(d.get("payload_json", "{}"))
+            except Exception:
+                d["payload"] = {}
+            return d
+
+    def update_notification_status(
+        self,
+        outbox_id: str,
+        new_status: str | NotificationOutboxStatus,
+        error: str | None = None,
+        provider_msg_id: str | None = None,
+    ) -> bool:
+        """Transitions outbox notification status enforcing valid state transitions (Phase 5)."""
+        target_status = getattr(new_status, "value", str(new_status)).upper()
+        now_iso = datetime.now(timezone.utc).isoformat()
+        with self._get_connection() as conn:
+            row = conn.execute("SELECT status, retry_count FROM notification_outbox WHERE outbox_id = ?", (outbox_id,)).fetchone()
+            if not row:
+                return False
+            curr = str(row["status"]).upper()
+            allowed = VALID_OUTBOX_TRANSITIONS.get(curr, set())
+            if target_status != curr and target_status not in allowed:
+                raise ValueError(f"Invalid outbox transition from {curr} to {target_status}")
+
+            cols = {r["name"] for r in conn.execute("PRAGMA table_info(notification_outbox)").fetchall()}
+            extra_updates = []
+            params = [target_status]
+
+            if target_status in ("SENT", "DELIVERED", "READ"):
+                extra_updates.append("sent_at = COALESCE(sent_at, ?)")
+                params.append(now_iso)
+            if error:
+                extra_updates.append("last_error = ?")
+                params.append(error[:500])
+            if target_status in ("FAILED_RETRYABLE", "FAILED", "FAILED_FINAL"):
+                extra_updates.append("retry_count = retry_count + 1")
+            if "locked_at" in cols and target_status in ("SENT", "DELIVERED", "READ", "FAILED", "FAILED_FINAL", "PENDING"):
+                extra_updates.append("locked_at = NULL")
+
+            update_clause = ", ".join(["status = ?"] + extra_updates)
+            params.append(outbox_id)
+            res = conn.execute(f"UPDATE notification_outbox SET {update_clause} WHERE outbox_id = ?", params)
+            return res.rowcount > 0
+
+    def mark_notification_delivered(self, outbox_id: str) -> bool:
+        """Marks notification as DELIVERED to recipient handset."""
+        return self.update_notification_status(outbox_id, NotificationOutboxStatus.DELIVERED)
+
+    def mark_notification_read(self, outbox_id: str) -> bool:
+        """Marks notification as READ by recipient."""
+        return self.update_notification_status(outbox_id, NotificationOutboxStatus.READ)
+
     def recover_stale_sending_notifications(
         self,
         stale_after_seconds: float = 300.0,
         now_utc: datetime | None = None,
     ) -> int:
-        """Recovers notifications left in SENDING due to worker crash back to PENDING or FAILED."""
+        """Recovers notifications left in SENDING or CLAIMED due to worker crash back to PENDING or FAILED."""
         now_ref = now_utc or datetime.now(timezone.utc)
         cutoff_iso = (now_ref - timedelta(seconds=stale_after_seconds)).isoformat()
         with self._get_connection() as conn:
@@ -1911,12 +2133,12 @@ class CustomerDataStore:
             if "locked_at" in cols:
                 rows = conn.execute("""
                     SELECT outbox_id, retry_count, last_error FROM notification_outbox
-                    WHERE status = 'SENDING' AND COALESCE(locked_at, created_at) <= ?
+                    WHERE status IN ('SENDING', 'CLAIMED') AND COALESCE(locked_at, created_at) <= ?
                 """, (cutoff_iso,)).fetchall()
             else:
                 rows = conn.execute("""
                     SELECT outbox_id, retry_count, last_error FROM notification_outbox
-                    WHERE status = 'SENDING' AND created_at <= ?
+                    WHERE status IN ('SENDING', 'CLAIMED') AND created_at <= ?
                 """, (cutoff_iso,)).fetchall()
 
             recovered = 0
@@ -1928,13 +2150,13 @@ class CustomerDataStore:
                     conn.execute("""
                         UPDATE notification_outbox
                         SET status = ?, retry_count = ?, last_error = ?, locked_at = NULL, next_attempt_at = NULL
-                        WHERE outbox_id = ? AND status = 'SENDING'
+                        WHERE outbox_id = ? AND status IN ('SENDING', 'CLAIMED')
                     """, (new_status, next_retries, err_note, r["outbox_id"]))
                 else:
                     conn.execute("""
                         UPDATE notification_outbox
                         SET status = ?, retry_count = ?, last_error = ?
-                        WHERE outbox_id = ? AND status = 'SENDING'
+                        WHERE outbox_id = ? AND status IN ('SENDING', 'CLAIMED')
                     """, (new_status, next_retries, err_note, r["outbox_id"]))
                 recovered += 1
             return recovered
@@ -2036,6 +2258,153 @@ class CustomerDataStore:
             )
             return False
 
+    def claim_direct_adapter_inbound(
+        self,
+        message_id: str,
+        customer_phone: str,
+        payload_hash: str,
+        claim_token: str,
+        *,
+        retention_seconds: float = 30 * 86400.0,
+        processing_lease_seconds: float = 300.0,
+    ) -> tuple[str, dict[str, Any] | None]:
+        """Atomically claim an event or return its persisted replay/conflict state."""
+        now_epoch = time.time()
+        clean_phone = "".join(filter(str.isdigit, customer_phone or ""))
+        with self._get_connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(
+                "DELETE FROM direct_adapter_inbound_events WHERE expires_epoch < ?",
+                (now_epoch,),
+            )
+            row = conn.execute(
+                "SELECT * FROM direct_adapter_inbound_events WHERE message_id = ?",
+                (message_id,),
+            ).fetchone()
+            if row is None:
+                conn.execute(
+                    """
+                    INSERT INTO direct_adapter_inbound_events (
+                        message_id, customer_phone, payload_hash, status, claim_token,
+                        created_epoch, updated_epoch, expires_epoch
+                    ) VALUES (?, ?, ?, 'PROCESSING', ?, ?, ?, ?)
+                    """,
+                    (
+                        message_id,
+                        clean_phone,
+                        payload_hash,
+                        claim_token,
+                        now_epoch,
+                        now_epoch,
+                        now_epoch + max(1.0, retention_seconds),
+                    ),
+                )
+                return "CLAIMED", None
+
+            if row["customer_phone"] != clean_phone or row["payload_hash"] != payload_hash:
+                return "CONFLICT", None
+            if row["status"] == "COMPLETED":
+                try:
+                    response = json.loads(row["response_json"] or "")
+                except (TypeError, json.JSONDecodeError):
+                    conn.execute(
+                        """
+                        UPDATE direct_adapter_inbound_events
+                        SET status = 'AMBIGUOUS', claim_token = NULL,
+                            updated_epoch = ?, error_code = 'CACHED_RESPONSE_INVALID'
+                        WHERE message_id = ?
+                        """,
+                        (now_epoch, message_id),
+                    )
+                    return "AMBIGUOUS", None
+                if not isinstance(response, dict):
+                    conn.execute(
+                        """
+                        UPDATE direct_adapter_inbound_events
+                        SET status = 'AMBIGUOUS', claim_token = NULL,
+                            updated_epoch = ?, error_code = 'CACHED_RESPONSE_INVALID'
+                        WHERE message_id = ?
+                        """,
+                        (now_epoch, message_id),
+                    )
+                    return "AMBIGUOUS", None
+                return "REPLAY", response
+            if row["status"] == "AMBIGUOUS":
+                return "AMBIGUOUS", None
+            if now_epoch - float(row["updated_epoch"]) > max(1.0, processing_lease_seconds):
+                conn.execute(
+                    """
+                    UPDATE direct_adapter_inbound_events
+                    SET status = 'AMBIGUOUS', claim_token = NULL,
+                        updated_epoch = ?, error_code = 'PROCESSING_LEASE_EXPIRED'
+                    WHERE message_id = ? AND status = 'PROCESSING'
+                    """,
+                    (now_epoch, message_id),
+                )
+                return "AMBIGUOUS", None
+            return "IN_PROGRESS", None
+
+    def complete_direct_adapter_inbound(
+        self,
+        message_id: str,
+        payload_hash: str,
+        claim_token: str,
+        response: dict[str, Any],
+        *,
+        retention_seconds: float = 30 * 86400.0,
+    ) -> bool:
+        """Persist the exact response only for the process that owns the claim."""
+        now_epoch = time.time()
+        response_json = json.dumps(response, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        with self._get_connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            result = conn.execute(
+                """
+                UPDATE direct_adapter_inbound_events
+                SET status = 'COMPLETED', claim_token = NULL, updated_epoch = ?,
+                    expires_epoch = ?, response_json = ?, error_code = NULL
+                WHERE message_id = ? AND payload_hash = ?
+                  AND claim_token = ? AND status = 'PROCESSING'
+                """,
+                (
+                    now_epoch,
+                    now_epoch + max(1.0, retention_seconds),
+                    response_json,
+                    message_id,
+                    payload_hash,
+                    claim_token,
+                ),
+            )
+            return result.rowcount == 1
+
+    def mark_direct_adapter_inbound_ambiguous(
+        self,
+        message_id: str,
+        payload_hash: str,
+        claim_token: str,
+        error_code: str,
+    ) -> bool:
+        """Fail closed when processing exits without a durable response."""
+        with self._get_connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            result = conn.execute(
+                """
+                UPDATE direct_adapter_inbound_events
+                SET status = 'AMBIGUOUS', claim_token = NULL,
+                    updated_epoch = ?, error_code = ?
+                WHERE message_id = ? AND payload_hash = ?
+                  AND claim_token = ? AND status = 'PROCESSING'
+                """,
+                (
+                    time.time(),
+                    error_code[:120],
+                    message_id,
+                    payload_hash,
+                    claim_token,
+                ),
+            )
+            return result.rowcount == 1
+
     def clear_webhook_runtime_for_test(self) -> None:
         """Clears durable webhook dedup and session rows strictly in non-production test vaults."""
         env = os.getenv("BICONNECT_ENVIRONMENT", "").lower() or os.getenv("ENVIRONMENT", "").lower()
@@ -2045,6 +2414,7 @@ class CustomerDataStore:
             return
         with self._get_connection() as conn:
             conn.execute("DELETE FROM inbound_wamid_dedup")
+            conn.execute("DELETE FROM direct_adapter_inbound_events")
             conn.execute("DELETE FROM customer_sessions")
 
     def save_customer_session(

@@ -1,0 +1,35 @@
+{
+  "provenance": "Union of two separate HMAC-verified, allowlisted API.CO.ID diagnostic captures on 2026-11-12; all scalar values redacted.",
+  "list_reply_capture": {
+    "event_type": "message.received",
+    "data": {
+      "direction": "inbound",
+      "message_type": "interactive",
+      "channel": "whatsapp",
+      "raw": {
+        "type": "interactive",
+        "interactive": {
+          "type": "<STRING_11>",
+          "list_reply": {"id": "<STRING_12>", "title": "<STRING_6>"}
+        },
+        "context": {"from": "<STRING_13>", "id": "<STRING_14>"}
+      }
+    }
+  },
+  "button_reply_capture": {
+    "event_type": "message.received",
+    "data": {
+      "direction": "inbound",
+      "message_type": "interactive",
+      "channel": "whatsapp",
+      "raw": {
+        "type": "interactive",
+        "interactive": {
+          "type": "<STRING_11>",
+          "button_reply": {"id": "<STRING_12>", "title": "<STRING_6>"}
+        },
+        "context": {"from": "<STRING_13>", "id": "<STRING_14>"}
+      }
+    }
+  }
+}

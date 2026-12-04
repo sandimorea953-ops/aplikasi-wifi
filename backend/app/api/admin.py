@@ -12,7 +12,7 @@ logger = logging.getLogger("biconnect.admin")
 from app.core.admin_auth import require_admin
 from app.db.models import Order, OrderStatus
 from app.db.session import get_session
-from app.domain.packages import ALL_PACKAGES, BOT_PACKAGES, PACKAGES
+from app.domain.packages import ALL_PACKAGES, BOT_PACKAGES, PACKAGES, project_admin_catalog
 from app.services import admin as service
 
 from app.domain.admin_contracts import DatabaseRecord,DatabasePage,OrderProjection,PaymentProjection,VoucherProjection,OverviewResponse,OrderDetailResponse,InventoryResponse,MeResponse,SettingsResponse,JobProjection,DeliveryProjection,RecoveryResponse,ReadinessResponse
@@ -76,13 +76,12 @@ def vouchers(page: int = Query(1, ge=1), page_size: int = Query(10, ge=1, le=50)
 
 
 @router.get("/packages",response_model=list[InternetPackage])
-def packages(catalog: str | None = Query(None)):
-    cat = (catalog or os.environ.get("BICONNECT_CATALOG_MODE", "")).upper()
-    if cat == "BOT":
-        return [item.model_dump() for item in BOT_PACKAGES]
-    elif cat == "ALL":
-        return [item.model_dump() for item in ALL_PACKAGES]
-    return [item.model_dump() for item in PACKAGES]
+def packages(request: Request, catalog: str | None = Query(None)):
+    settings = getattr(request.app.state, "settings", None)
+    default_mode = getattr(settings, "catalog_mode", None) or os.environ.get("BICONNECT_CATALOG_MODE", "")
+    if not catalog and not default_mode and (getattr(settings, "environment", None) or "").lower() == "production":
+        default_mode = "BOT"
+    return project_admin_catalog(catalog or default_mode)
 
 @router.get('/provisioning-jobs',response_model=DatabasePage[JobProjection])
 def provisioning_jobs(page: int = Query(1, ge=1), page_size: int = Query(10, ge=1, le=50), session=Depends(get_session)):
@@ -1153,7 +1152,7 @@ def get_simulator_provider_health(request: Request):
         "status": "HEALTHY",
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "environment": getattr(cfg, "environment", "development"),
-        "stop_sale_enabled": getattr(cfg, "stop_sale_enabled", False),
+        "stop_sale_enabled": getattr(cfg, "stop_sale_enabled", True),
         "providers": {
             "whatsapp": {
                 "mode": "SIMULATOR_ISOLATED",
@@ -1172,6 +1171,173 @@ def get_simulator_provider_health(request: Request):
             },
         },
     }
+
+
+def build_pilot_console_snapshot(
+    cfg,
+    *,
+    probe_adapter: bool = False,
+    adapter_db_path=None,
+) -> dict:
+    """Builds a secret-redacted read-only operator status report for M32 live pilot readiness."""
+    from datetime import datetime, timezone
+    from pathlib import Path as _Path
+    import sqlite3
+    from app.domain.customer_store import get_customer_store
+    from app.integrations.whatsapp.direct_adapter_client import DirectAdapterClient, mask_phone
+
+    store = get_customer_store()
+    now_iso = datetime.now(timezone.utc).isoformat()
+    root_dir = _Path(__file__).resolve().parents[3]
+    stop_file = root_dir / ".private" / "api-co-id-pilot.stop"
+    stop_active = stop_file.is_file()
+    stop_reason = stop_file.read_text(encoding="utf-8", errors="ignore").strip()[:160] if stop_active else None
+
+    # Database health (SQLite vault + SQLAlchemy engine/PG URL awareness)
+    vault_orders = 0
+    latest_order = None
+    latest_outbox = None
+    outbox_stats: dict[str, int] = {}
+    with store._get_connection() as conn:
+        try:
+            vault_orders = int(conn.execute("SELECT COUNT(*) FROM customer_orders").fetchone()[0])
+            o_row = conn.execute(
+                "SELECT order_id, package_code, order_status, payment_status, created_at FROM customer_orders ORDER BY rowid DESC LIMIT 1"
+            ).fetchone()
+            if o_row:
+                latest_order = dict(o_row)
+            ob_row = conn.execute(
+                "SELECT outbox_id, notification_type, status, retry_count AS attempts, created_at FROM notification_outbox ORDER BY rowid DESC LIMIT 1"
+            ).fetchone()
+            if ob_row:
+                latest_outbox = dict(ob_row)
+        except Exception:
+            pass
+    try:
+        outbox_stats = store.get_outbox_stats()
+    except Exception:
+        outbox_stats = {}
+
+    # Direct adapter SQLite inspection (read-only) + optional health probe
+    adapter_sqlite = adapter_db_path or (root_dir / ".private" / "whatsapp-direct-adapter" / "adapter.sqlite")
+    trial_m30_4 = {"status": "EXHAUSTED", "ids": ["TRIAL-M30-4-001", "TRIAL-M30-4-002"]}
+    m32_pilot_auth = None
+    inbound_stats: dict[str, int] = {"total": 0}
+    delivery_evidence: list[dict] = []
+    if adapter_sqlite.is_file():
+        aconn = sqlite3.connect(adapter_sqlite)
+        aconn.row_factory = sqlite3.Row
+        try:
+            tables = {r["name"] for r in aconn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if "pilot_authorizations" in tables:
+                p_row = aconn.execute(
+                    "SELECT pilot_id, approved_sender, approved_recipient, max_outbound_messages, consumed_outbound_messages, "
+                    "status, transport_mode, inbound_replies_authorized, expires_at, last_provider_message_id, updated_at "
+                    "FROM pilot_authorizations ORDER BY updated_at DESC LIMIT 1"
+                ).fetchone()
+                if p_row:
+                    m32_pilot_auth = {
+                        "pilot_id": p_row["pilot_id"],
+                        "allowed_sender_masked": mask_phone(p_row["approved_sender"]),
+                        "allowed_recipient_masked": mask_phone(p_row["approved_recipient"]),
+                        "max_outbound_messages": int(p_row["max_outbound_messages"]),
+                        "consumed_outbound_messages": int(p_row["consumed_outbound_messages"]),
+                        "status": p_row["status"],
+                        "transport_mode": p_row["transport_mode"],
+                        "inbound_replies_authorized": bool(p_row["inbound_replies_authorized"]),
+                        "expires_at": p_row["expires_at"],
+                        "last_provider_message_id": p_row["last_provider_message_id"],
+                    }
+            if "inbound_events" in tables:
+                inbound_stats["total"] = int(aconn.execute("SELECT COUNT(*) FROM inbound_events").fetchone()[0])
+            if "deliveries" in tables:
+                d_rows = aconn.execute(
+                    "SELECT idempotency_key, recipient, status, provider_message_id, updated_at FROM deliveries ORDER BY updated_at DESC LIMIT 5"
+                ).fetchall()
+                delivery_evidence = [
+                    {
+                        "idempotency_key": r["idempotency_key"],
+                        "recipient_masked": mask_phone(r["recipient"]),
+                        "status": r["status"],
+                        "provider_message_id": r["provider_message_id"],
+                        "updated_at": r["updated_at"],
+                    }
+                    for r in d_rows
+                ]
+        finally:
+            aconn.close()
+
+    adapter_health: dict = {
+        "configured_url": getattr(cfg, "direct_adapter_url", "http://127.0.0.1:8788"),
+        "enabled": bool(getattr(cfg, "direct_adapter_enabled", False)),
+        "mode": "MOCK" if not bool(getattr(cfg, "experimental_baileys_enabled", False)) else "EXPERIMENTAL_BAILEYS",
+        "probe_checked": False,
+    }
+    if probe_adapter:
+        try:
+            adapter_health["live_probe"] = DirectAdapterClient(settings=cfg, timeout=1.5).check_health()
+            adapter_health["probe_checked"] = True
+        except Exception as exc:
+            adapter_health["probe_error"] = type(exc).__name__
+
+    db_url_val = cfg.database_url.get_secret_value() if getattr(cfg, "database_url", None) else os.getenv("BICONNECT_DATABASE_URL", "")
+    db_dialect = "postgresql" if "postgresql" in str(db_url_val).lower() else "sqlite"
+
+    return {
+        "generated_at": now_iso,
+        "read_only": True,
+        "loopback_restricted": True,
+        "backend_health": {
+            "status": "OK",
+            "environment": getattr(cfg, "environment", "development"),
+            "catalog_mode": getattr(cfg, "catalog_mode", None) or "BOT",
+            "stop_sale_enabled": bool(getattr(cfg, "stop_sale_enabled", True)),
+            "live_writes_disabled": bool(getattr(cfg, "live_writes_disabled", True)),
+        },
+        "adapter_health": adapter_health,
+        "database_health": {
+            "vault_status": "OK",
+            "vault_orders_count": vault_orders,
+            "primary_dialect": db_dialect,
+        },
+        "inbound_processing": {
+            "api_co_id_mode": getattr(cfg, "api_co_id_mode", "MOCK"),
+            "direct_adapter_inbound_count": inbound_stats["total"],
+        },
+        "outbound_processing": {
+            "outbox_stats": outbox_stats,
+            "direct_adapter_enabled": bool(getattr(cfg, "direct_adapter_enabled", False)),
+        },
+        "payment_sandbox_status": {
+            "doku_mode": getattr(cfg, "doku_mode", "sandbox"),
+            "doku_production_enabled": bool(getattr(cfg, "doku_production_enabled", False)),
+        },
+        "ruijie_mock_status": {
+            "ruijie_mode": getattr(cfg, "ruijie_mode", "mock"),
+            "ruijie_production_enabled": bool(getattr(cfg, "ruijie_production_enabled", False)),
+        },
+        "latest_order": latest_order,
+        "latest_outbox": latest_outbox,
+        "trial_authorization": {
+            "historical_m30_4": trial_m30_4,
+            "active_m32_pilot": m32_pilot_auth,
+            "requires_fresh_operator_approval": m32_pilot_auth is None,
+        },
+        "allowed_sender_masked": m32_pilot_auth["allowed_sender_masked"] if m32_pilot_auth else None,
+        "allowed_recipient_masked": m32_pilot_auth["allowed_recipient_masked"] if m32_pilot_auth else None,
+        "max_outbound_messages": m32_pilot_auth["max_outbound_messages"] if m32_pilot_auth else 0,
+        "consumed_outbound_messages": m32_pilot_auth["consumed_outbound_messages"] if m32_pilot_auth else 0,
+        "emergency_stop_active": stop_active,
+        "emergency_stop_reason": stop_reason,
+        "delivery_evidence": delivery_evidence,
+    }
+
+
+@router.get('/pilot-console')
+def get_pilot_console(request: Request, probe_adapter: bool = Query(False)):
+    """Read-only loopback operator console for controlled M32 WhatsApp pilot status."""
+    cfg = request.app.state.settings
+    return build_pilot_console_snapshot(cfg, probe_adapter=probe_adapter)
 
 
 

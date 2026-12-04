@@ -43,8 +43,6 @@ class CompleteBusinessE2EAcceptanceTestSuite(unittest.TestCase):
         self.test_db = Path(self.tmp_dir.name) / "e2e_acceptance_vault.sqlite"
         self.store = CustomerDataStore(db_path=str(self.test_db))
         self.tester_phone = "62895618314660"
-        self.router = CustomerSessionRouter(recipient=self.tester_phone, store=self.store, unlimited=True)
-
         self.settings = Settings(
             environment="test",
             ruijie_mode="mock",
@@ -54,6 +52,7 @@ class CompleteBusinessE2EAcceptanceTestSuite(unittest.TestCase):
             doku_production_enabled=False,
             stop_sale_enabled=False,
         )
+        self.router = CustomerSessionRouter(recipient=self.tester_phone, store=self.store, unlimited=True, settings=self.settings)
         self.fulfillment = VoucherFulfillmentService(settings=self.settings, store=self.store)
 
     def tearDown(self):

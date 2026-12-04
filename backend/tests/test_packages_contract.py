@@ -141,7 +141,9 @@ class TestPackagesContract(unittest.TestCase):
             )
 
     def test_frontend_catalog_sync(self):
-        """Frontend public catalog must strictly match backend PACKAGES."""
+        """M31.6 Approved Decision D: Frontend public catalog must match canonical 10 active BOT_PACKAGES."""
+        from app.domain.packages import BOT_PACKAGES, project_website_catalog
+
         frontend_catalog_path = Path(__file__).resolve().parents[2] / "public-web" / "src" / "features" / "packages" / "catalog.json"
         if not frontend_catalog_path.exists():
             self.skipTest("Frontend catalog not found at expected path")
@@ -149,19 +151,21 @@ class TestPackagesContract(unittest.TestCase):
         with open(frontend_catalog_path, encoding="utf-8") as f:
             frontend_items = json.load(f)
 
-        self.assertEqual(len(frontend_items), 8, f"Frontend has {len(frontend_items)} packages, expected 8")
+        self.assertEqual(len(frontend_items), 10, f"Frontend has {len(frontend_items)} packages, expected 10")
+        self.assertEqual(frontend_items, project_website_catalog())
         frontend_by_code = {item["code"]: item for item in frontend_items}
 
-        for expected in self.EXPECTED_CANONICAL_PACKAGES:
-            code = expected["code"]
-            self.assertIn(code, frontend_by_code, f"Frontend catalog missing package {code}")
-            fe = frontend_by_code[code]
-            self.assertEqual(fe["price_idr"], expected["price_idr"])
-            self.assertEqual(fe["quota_mb"], expected["quota_mb"])
-            self.assertEqual(fe["duration_minutes"], expected["duration_minutes"])
-            self.assertEqual(fe["max_devices"], expected["max_devices"])
-            self.assertEqual(fe["mock_only"], expected["mock_only"])
-            self.assertEqual(fe["shared_quota"], expected["shared_quota"])
+        for bot_pkg in BOT_PACKAGES:
+            self.assertIn(bot_pkg.code, frontend_by_code, f"Frontend catalog missing approved SKU {bot_pkg.code}")
+            fe = frontend_by_code[bot_pkg.code]
+            self.assertEqual(fe["price_idr"], bot_pkg.price_idr)
+            self.assertEqual(fe["quota_mb"], bot_pkg.quota_mb)
+            self.assertEqual(fe["duration_minutes"], bot_pkg.duration_minutes)
+            self.assertEqual(fe["max_devices"], bot_pkg.max_devices)
+            self.assertFalse(fe["mock_only"])
+            self.assertEqual(fe["shared_quota"], bot_pkg.shared_quota)
+            self.assertNotIn("user_group_id", fe)
+            self.assertNotIn("auth_profile_id", fe)
 
 
 if __name__ == "__main__":

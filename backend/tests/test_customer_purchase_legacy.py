@@ -217,10 +217,12 @@ class LegacyAccountRegressionTests(unittest.TestCase):
         self.say('konfirmasi');self.assertEqual(self.count(Order),1)
 
     def test_catalog_matches_database_public_and_bot_without_client_prices(self):
+        from app.domain.packages import BOT_PACKAGES, project_website_catalog
         expected={2:6000,5:11000,12:22000,25:40000,50:65000,80:100000,140:150000,190:200000}
         self.assertEqual({p.quota_mb//1024:p.price_idr for p in PACKAGES},expected)
         public=json.loads((Path(__file__).resolve().parents[2]/'public-web/src/features/packages/catalog.json').read_text(encoding='utf-8'))
-        self.assertEqual({p['code']:p['price_idr'] for p in public},{p.code:p.price_idr for p in PACKAGES})
+        self.assertEqual({p['code']:p['price_idr'] for p in public},{p.code:p.price_idr for p in BOT_PACKAGES})
+        self.assertEqual(public, project_website_catalog())
         with self.factory() as s:self.assertEqual({p.code:p.price_idr for p in s.scalars(select(InternetPackageCatalog))},{p.code:p.price_idr for p in PACKAGES})
         catalog=self.client.get('/bot/packages',headers=self.operator).json()
         self.assertEqual({p['code']:p['price_idr'] for p in catalog},{p.code:p.price_idr for p in PACKAGES})

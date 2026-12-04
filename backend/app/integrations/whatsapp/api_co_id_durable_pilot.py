@@ -375,7 +375,7 @@ class DurablePilotStore:
             db.execute("BEGIN IMMEDIATE")
             if db.execute("SELECT 1 FROM api_co_id_pilot_outbox WHERE status IN ('SENDING','UNKNOWN') LIMIT 1").fetchone():
                 return False
-            row = db.execute("SELECT id,payload FROM api_co_id_pilot_inbox WHERE status='RECEIVED' ORDER BY created,id LIMIT 1").fetchone()
+            row = db.execute("SELECT id,payload FROM api_co_id_pilot_inbox WHERE status='RECEIVED' ORDER BY created,rowid LIMIT 1").fetchone()
             if row is None:
                 return False
             event_id = row["id"]

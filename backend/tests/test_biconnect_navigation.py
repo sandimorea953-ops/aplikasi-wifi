@@ -7,12 +7,14 @@ BACKEND = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BACKEND))
 
 from scripts.biconnect_uat import CustomerSessionRouter
+from app.core.config import Settings
 from app.domain.packages import PACKAGES
 
 
 class TestBiconnectNavigation(unittest.TestCase):
     def setUp(self):
-        self.router = CustomerSessionRouter(recipient="62895618314660", max_outbound=60)
+        self._test_settings = Settings(_env_file=None, environment="test", stop_sale_enabled=False)
+        self.router = CustomerSessionRouter(recipient="62895618314660", max_outbound=60, settings=self._test_settings)
 
     def test_initial_state_is_menu(self):
         self.assertEqual(self.router.state, "MENU")
@@ -76,7 +78,7 @@ class TestBiconnectNavigation(unittest.TestCase):
         """Verify numbers 1 through 8 from CATALOG select each package in order of quota."""
         sorted_pkgs = sorted(PACKAGES, key=lambda p: p.quota_mb)
         for idx, expected_pkg in enumerate(sorted_pkgs, 1):
-            r = CustomerSessionRouter(recipient="62895618314660")
+            r = CustomerSessionRouter(recipient="62895618314660", settings=self._test_settings)
             r.process("1")  # to CATALOG
             text, step, state = r.process(str(idx))
             self.assertEqual(step, "DETAIL_REPLY", f"Failed for index {idx} ({expected_pkg.code})")

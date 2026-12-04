@@ -7,6 +7,17 @@ import { Badge, Empty, ErrorState, Loading } from './UI'
 
 export function OpsMonitoring({ refresh }: { refresh: number }) {
   const [data, setData] = useState<OpsHealthPanelResponse | null>(null)
+  const [pilot, setPilot] = useState<{
+    emergency_stop_active: boolean
+    allowed_sender_masked: string | null
+    allowed_recipient_masked: string | null
+    max_outbound_messages: number
+    consumed_outbound_messages: number
+    adapter_health?: { mode?: string }
+    payment_sandbox_status?: { doku_mode?: string }
+    ruijie_mock_status?: { ruijie_mode?: string }
+    trial_authorization?: { historical_m30_4?: { status?: string }; requires_fresh_operator_approval?: boolean }
+  } | null>(null)
   const [error, setError] = useState('')
   const [revision, setRevision] = useState(0)
 
@@ -21,6 +32,13 @@ export function OpsMonitoring({ refresh }: { refresh: number }) {
           setError(err?.message || 'Gagal memuat panel status DOKU, refund, dan audit.')
         }
       })
+    get<typeof pilot>('/pilot-console', controller.signal)
+      .then((res) => {
+        if (res && typeof res.emergency_stop_active === 'boolean') {
+          setPilot(res)
+        }
+      })
+      .catch(() => {})
     return () => controller.abort()
   }, [refresh, revision])
 
@@ -199,6 +217,26 @@ export function OpsMonitoring({ refresh }: { refresh: number }) {
           </div>
         )}
       </section>
+
+      {pilot && (
+        <section className="panel" aria-label="Konsol Pilot WhatsApp M32">
+          <div className="panel-heading">
+            <div>
+              <h2>Status Konsol Pilot WhatsApp (M32)</h2>
+              <p>Otorisasi pilot terbatas, budget pesan, sandbox payment, dan status emergency stop (read-only)</p>
+            </div>
+            <Badge value={pilot.emergency_stop_active ? 'STOP_ACTIVE' : 'GUARDED'} />
+          </div>
+          <dl className="detail-grid">
+            <div><dt>Mode Adapter</dt><dd className="mono">{pilot.adapter_health?.mode ?? 'MOCK'}</dd></div>
+            <div><dt>Pembayaran / Ruijie</dt><dd className="mono">{pilot.payment_sandbox_status?.doku_mode ?? 'sandbox'} / {pilot.ruijie_mock_status?.ruijie_mode ?? 'mock'}</dd></div>
+            <div><dt>Otorisasi Historis M30.4</dt><dd className="mono">{pilot.trial_authorization?.historical_m30_4?.status ?? 'EXHAUSTED'}</dd></div>
+            <div><dt>Otorisasi Pilot Baru</dt><dd>{pilot.trial_authorization?.requires_fresh_operator_approval ? 'Menunggu Persetujuan Baru Operator' : 'Terdaftar'}</dd></div>
+            <div><dt>Sender / Recipient Diizinkan</dt><dd className="mono">{pilot.allowed_sender_masked ?? '-'} / {pilot.allowed_recipient_masked ?? '-'}</dd></div>
+            <div><dt>Budget Pesan Keluar</dt><dd className="mono">{pilot.consumed_outbound_messages} / {pilot.max_outbound_messages}</dd></div>
+          </dl>
+        </section>
+      )}
     </div>
   )
 }

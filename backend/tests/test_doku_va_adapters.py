@@ -19,7 +19,10 @@ from app.integrations.doku.registry import (
 class DokuVaAdapterTests(unittest.TestCase):
     def setUp(self):
         self.settings = Settings(
+            environment="test",
+            stop_sale_enabled=False,
             doku_mode="sandbox",
+            doku_checkout_enabled=True,
             doku_bri_va_enabled=True,
             doku_bjb_va_enabled=True,
             doku_paychat_enabled=False,

@@ -8,6 +8,7 @@ Supports:
 - Idempotent payment URL caching and strict non-fabrication guarantee
 """
 from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
 import json
 import logging
 import uuid
@@ -188,13 +189,43 @@ class CheckoutPaymentAdapter(BasePaymentAdapter):
             )
 
         # 3. Parse response contract
-        payment_info = resp_data.get("response", {}).get("payment", {})
+        response_data = resp_data.get("response", {}) if isinstance(resp_data, dict) else {}
+        if not isinstance(response_data, dict):
+            response_data = {}
+        response_order = response_data.get("order", {})
+        if not isinstance(response_order, dict):
+            response_order = {}
+        response_invoice = response_order.get("invoice_number")
+        try:
+            raw_response_amount = response_order.get("amount")
+            if isinstance(raw_response_amount, bool):
+                raise InvalidOperation
+            response_amount = Decimal(str(raw_response_amount))
+            if not response_amount.is_finite() or response_amount != response_amount.to_integral_value():
+                raise InvalidOperation
+        except (InvalidOperation, TypeError, ValueError):
+            response_amount = None
+        if response_invoice != invoice or response_amount != Decimal(order.price_idr):
+            logger.error("DOKU Checkout response order mismatch for %s", invoice)
+            return PaymentResult(
+                success=False,
+                payment_method=PaymentMethod.QRIS,
+                order_id=order.order_id,
+                payment_reference=invoice,
+                amount_idr=order.price_idr,
+                error_message="DOKU response order atau nominal tidak cocok",
+                raw_response={"order": response_order},
+            )
+
+        payment_info = response_data.get("payment", {})
+        if not isinstance(payment_info, dict):
+            payment_info = {}
         payment_url = payment_info.get("url")
         expired_datetime = payment_info.get("expired_datetime")
 
         # 4. Strict check: Never fabricate URL if DOKU did not return valid HTTPS URL
         if not payment_url or not isinstance(payment_url, str) or not payment_url.startswith("https://"):
-            logger.error(f"DOKU response missing valid payment.url for {invoice}: {resp_data}")
+            logger.error("DOKU response missing valid payment.url for %s", invoice)
             return PaymentResult(
                 success=False,
                 payment_method=PaymentMethod.QRIS,
@@ -202,7 +233,32 @@ class CheckoutPaymentAdapter(BasePaymentAdapter):
                 payment_reference=invoice,
                 amount_idr=order.price_idr,
                 error_message="DOKU response tidak mengandung payment.url resmi",
-                raw_response=resp_data,
+                raw_response={"order": response_order, "payment": payment_info},
+            )
+
+        if not isinstance(expired_datetime, str) or not expired_datetime.strip():
+            return PaymentResult(
+                success=False,
+                payment_method=PaymentMethod.QRIS,
+                order_id=order.order_id,
+                payment_reference=invoice,
+                amount_idr=order.price_idr,
+                error_message="DOKU response tidak mengandung waktu kedaluwarsa pembayaran",
+                raw_response={"order": response_order, "payment": payment_info},
+            )
+        try:
+            expiry = datetime.fromisoformat(expired_datetime.replace("Z", "+00:00"))
+            if expiry.tzinfo is None or expiry <= datetime.now(timezone.utc):
+                raise ValueError("DOKU checkout expiry is invalid or elapsed")
+        except ValueError:
+            return PaymentResult(
+                success=False,
+                payment_method=PaymentMethod.QRIS,
+                order_id=order.order_id,
+                payment_reference=invoice,
+                amount_idr=order.price_idr,
+                error_message="DOKU response memiliki waktu kedaluwarsa yang tidak valid",
+                raw_response={"order": response_order, "payment": payment_info},
             )
 
         instructions = [

@@ -21,8 +21,10 @@ class UniversalWhatsAppTestSuite(unittest.TestCase):
     def setUp(self):
         self.store = get_customer_store()
         self.store.clear_all()
+        from app.core.config import Settings
         self.phone = "62895618314660"
-        self.router = CustomerSessionRouter(recipient=self.phone, store=self.store)
+        self._test_settings = Settings(_env_file=None, environment="test", stop_sale_enabled=False)
+        self.router = CustomerSessionRouter(recipient=self.phone, store=self.store, settings=self._test_settings)
 
     def tearDown(self):
         self.store.clear_all()
@@ -34,7 +36,7 @@ class UniversalWhatsAppTestSuite(unittest.TestCase):
             "tes", "test", "Assalamualaikum", "assalam", "menu", "mulai", "start",
         ]
         for greet in test_greetings:
-            router = CustomerSessionRouter(recipient=self.phone, store=self.store)
+            router = CustomerSessionRouter(recipient=self.phone, store=self.store, settings=self._test_settings)
             reply_text, phase, state = router.process(text=greet)
             self.assertEqual(state, "MENU", f"Greeting '{greet}' failed to return MENU state")
             self.assertEqual(phase, "MENU_REPLY")

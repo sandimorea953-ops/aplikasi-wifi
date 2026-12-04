@@ -63,7 +63,13 @@ class MasterE2EAcceptanceTest(unittest.TestCase):
                 pass
 
     def setUp(self):
-        self.router = CustomerSessionRouter(recipient=self.tester_phone, store=self.store, unlimited=True)
+        from app.core.config import Settings
+        self.router = CustomerSessionRouter(
+            recipient=self.tester_phone,
+            store=self.store,
+            unlimited=True,
+            settings=Settings(_env_file=None, environment="test", stop_sale_enabled=False),
+        )
 
     def test_complete_21_step_acceptance_journey(self):
         # Step 1: Send "Halo"

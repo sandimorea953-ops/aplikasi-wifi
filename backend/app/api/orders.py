@@ -13,13 +13,18 @@ from sqlalchemy.orm import Session
 
 from app.db.models import Customer, Order, OrderStatus
 from app.db.session import get_session
-from app.domain.packages import PACKAGES
+from app.domain.packages import (
+    PACKAGES,
+    get_package_by_code,
+    validate_package_for_commercial_checkout,
+    validate_package_for_production_checkout,
+)
 
 router = APIRouter(prefix="/orders", tags=["orders"])
 
 
 def caller_scope(request: Request, x_api_key: str = Header(default="")) -> str:
-    if getattr(request.app.state.settings, "stop_sale_enabled", False):
+    if getattr(request.app.state.settings, "stop_sale_enabled", True):
         raise HTTPException(503, "Voucher sales temporarily paused by operator stop-sale switch")
     key = request.app.state.settings.order_api_key
     if key is None or len(key.get_secret_value()) < 32:
@@ -48,9 +53,14 @@ class OrderCreate(BaseModel):
     @field_validator("package_code")
     @classmethod
     def known_package(cls, value):
-        if value not in {p.code for p in PACKAGES}:
+        from app.domain.packages import is_package_blocked
+        blocked, reason = is_package_blocked(value)
+        if blocked:
+            raise ValueError(reason)
+        pkg = get_package_by_code(value)
+        if pkg is None:
             raise ValueError("Unknown package code")
-        return value
+        return pkg.code
 
 
 class OrderResponse(BaseModel):
@@ -68,7 +78,8 @@ class OrderResponse(BaseModel):
 def create_order(payload: OrderCreate, response: Response,
                  scope: str = Depends(caller_scope),
                  idempotency_key: str = Header(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_-]+$"),
-                 session: Session = Depends(get_session)):
+                 session: Session = Depends(get_session),
+                 request: Request = None):
     fingerprint = hashlib.sha256(json.dumps(payload.model_dump(), sort_keys=True).encode()).hexdigest()
 
     def replay():
@@ -82,7 +93,17 @@ def create_order(payload: OrderCreate, response: Response,
     existing = replay()
     if existing:
         return existing
-    package = next(p for p in PACKAGES if p.code == payload.package_code)
+    package = get_package_by_code(payload.package_code)
+    if package is None:
+        raise HTTPException(400, "Unknown package code")
+    app_settings = getattr(getattr(getattr(request, "app", None), "state", None), "settings", None)
+    if app_settings is not None and (
+        (getattr(app_settings, "environment", None) or "").lower() == "production"
+        or (getattr(app_settings, "catalog_mode", None) or "").upper() == "BOT"
+    ):
+        prod_ok, prod_reason = validate_package_for_commercial_checkout(package)
+        if not prod_ok:
+            raise HTTPException(400, prod_reason)
     try:
         customer = session.scalar(select(Customer).where(Customer.whatsapp_number == payload.whatsapp_number))
         if customer is None:

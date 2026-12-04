@@ -24,6 +24,7 @@ BACKEND = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BACKEND))
 sys.path.insert(0, str(BACKEND / "tests"))
 
+from app.core.config import Settings
 from app.domain.packages import PACKAGES, PACKAGE_BY_CODE, get_package_by_code, InternetPackage
 from app.domain.order_snapshot import (
     OrderSnapshot,
@@ -46,6 +47,7 @@ class PackageMatrixIntegrityTests(unittest.TestCase):
         self.db_path = Path(self.tmp_dir.name) / "test_vault.sqlite"
         self.store = CustomerDataStore(self.db_path)
         self.phone = "62895618314660"
+        self._test_settings = Settings(_env_file=None, environment="test", stop_sale_enabled=False)
 
     def tearDown(self):
         self.tmp_dir.cleanup()
@@ -81,7 +83,7 @@ class PackageMatrixIntegrityTests(unittest.TestCase):
     def test_02_all_8_individual_packages_order_to_voucher_pipeline(self):
         """Verify for every package that OrderSnapshot -> Payment -> Voucher is 100% consistent."""
         for pkg in PACKAGES:
-            router = CustomerSessionRouter(recipient=self.phone, store=self.store)
+            router = CustomerSessionRouter(recipient=self.phone, store=self.store, settings=self._test_settings)
             
             # 1. Selection
             text_rep, phase, state = router.process(selected_id=f"pkg_{pkg.code.lower()}")
@@ -135,6 +137,7 @@ class Combinatorial64TransitionTests(unittest.TestCase):
         self.db_path = Path(self.tmp_dir.name) / "test_transitions.sqlite"
         self.store = CustomerDataStore(self.db_path)
         self.phone = "62895618314660"
+        self._test_settings = Settings(_env_file=None, environment="test", stop_sale_enabled=False)
 
     def tearDown(self):
         self.tmp_dir.cleanup()
@@ -149,7 +152,7 @@ class Combinatorial64TransitionTests(unittest.TestCase):
         for idx_a, pkg_a in enumerate(sorted_pkgs, 1):
             for idx_b, pkg_b in enumerate(sorted_pkgs, 1):
                 pair_name = f"T{idx_a}{idx_b}: {pkg_a.code} -> {pkg_b.code}"
-                router = CustomerSessionRouter(recipient=self.phone, store=self.store)
+                router = CustomerSessionRouter(recipient=self.phone, store=self.store, settings=self._test_settings)
 
                 # Step 1: Customer selects Package A
                 router.process(selected_id=f"pkg_{pkg_a.code.lower()}")
@@ -231,13 +234,14 @@ class SpecialScenariosIntegrityTests(unittest.TestCase):
         self.db_path = Path(self.tmp_dir.name) / "test_special.sqlite"
         self.store = CustomerDataStore(self.db_path)
         self.phone = "62895618314660"
+        self._test_settings = Settings(_env_file=None, environment="test", stop_sale_enabled=False)
 
     def tearDown(self):
         self.tmp_dir.cleanup()
 
     def test_01_idempotent_confirmation_and_payment_clicks(self):
         """Clicking confirmation / payment 5 times in a row returns identical voucher code and 1 DB record."""
-        router = CustomerSessionRouter(recipient=self.phone, store=self.store)
+        router = CustomerSessionRouter(recipient=self.phone, store=self.store, settings=self._test_settings)
         pkg = PACKAGE_BY_CODE["30HARI_190GB_3HP"]
         
         router.process(selected_id="pkg_30hari_190gb_3hp")
@@ -264,7 +268,7 @@ class SpecialScenariosIntegrityTests(unittest.TestCase):
 
     def test_02_package_switching_during_waiting_payment_qris(self):
         """Customer changes package while waiting for QRIS payment."""
-        router = CustomerSessionRouter(recipient=self.phone, store=self.store)
+        router = CustomerSessionRouter(recipient=self.phone, store=self.store, settings=self._test_settings)
         
         # Customer selects 2 GB package
         router.process(selected_id="pkg_8jam_2gb")
@@ -337,8 +341,8 @@ class SpecialScenariosIntegrityTests(unittest.TestCase):
         phone_a = "6281111111"
         phone_b = "6282222222"
         
-        router_a = CustomerSessionRouter(recipient=phone_a, store=self.store)
-        router_b = CustomerSessionRouter(recipient=phone_b, store=self.store)
+        router_a = CustomerSessionRouter(recipient=phone_a, store=self.store, settings=self._test_settings)
+        router_b = CustomerSessionRouter(recipient=phone_b, store=self.store, settings=self._test_settings)
 
         # Customer A chooses 190 GB
         router_a.process(selected_id="pkg_30hari_190gb_3hp")
@@ -373,7 +377,7 @@ class SpecialScenariosIntegrityTests(unittest.TestCase):
     def test_06_database_session_recovery_after_restart(self):
         """Process restart recovery loads historical order and voucher from sqlite vault."""
         # 1. Complete order on router 1
-        router1 = CustomerSessionRouter(recipient=self.phone, store=self.store)
+        router1 = CustomerSessionRouter(recipient=self.phone, store=self.store, settings=self._test_settings)
         router1.process(selected_id="pkg_30hari_80gb")
         router1.process(text="beli")
         router1.process(text="bayar")
@@ -383,7 +387,7 @@ class SpecialScenariosIntegrityTests(unittest.TestCase):
         del router1
         
         # 3. New router instance created for same customer
-        router2 = CustomerSessionRouter(recipient=self.phone, store=self.store)
+        router2 = CustomerSessionRouter(recipient=self.phone, store=self.store, settings=self._test_settings)
         
         # Checking kuota queries persistent vault
         q_text, _, _ = router2.process(text="kuota")
@@ -397,7 +401,7 @@ class SpecialScenariosIntegrityTests(unittest.TestCase):
 
     def test_07_repurchase_based_on_history(self):
         """Repurchase flow correctly re-stages previous package with immutable snapshot."""
-        router = CustomerSessionRouter(recipient=self.phone, store=self.store)
+        router = CustomerSessionRouter(recipient=self.phone, store=self.store, settings=self._test_settings)
         
         # Buy 140 GB
         router.process(selected_id="pkg_30hari_140gb_2hp")
@@ -413,7 +417,7 @@ class SpecialScenariosIntegrityTests(unittest.TestCase):
 
     def test_08_zero_default_fallback_verification(self):
         """Unselected state NEVER falls back to default 5 GB or auto-stages a package."""
-        router = CustomerSessionRouter(recipient=self.phone, store=self.store)
+        router = CustomerSessionRouter(recipient=self.phone, store=self.store, settings=self._test_settings)
         
         # Router has no selected package initially
         self.assertIsNone(router.last_selected_pkg)
@@ -443,7 +447,7 @@ class SpecialScenariosIntegrityTests(unittest.TestCase):
 
     def test_09_breadcrumb_navigation_and_order_cleanup(self):
         """Cancelling order clears draft order snapshot and returns to catalog."""
-        router = CustomerSessionRouter(recipient=self.phone, store=self.store)
+        router = CustomerSessionRouter(recipient=self.phone, store=self.store, settings=self._test_settings)
         
         router.process(selected_id="pkg_7hari_25gb")
         router.process(text="beli")
@@ -456,7 +460,7 @@ class SpecialScenariosIntegrityTests(unittest.TestCase):
 
     def test_10_stale_or_invalid_selection_id_handled_gracefully(self):
         """Clicking stale or unknown selection ID returns fallback prompt safely."""
-        router = CustomerSessionRouter(recipient=self.phone, store=self.store)
+        router = CustomerSessionRouter(recipient=self.phone, store=self.store, settings=self._test_settings)
         text, phase, state = router.process(selected_id="invalid_stale_button_xyz")
         self.assertEqual(phase, "FALLBACK_REPLY")
 

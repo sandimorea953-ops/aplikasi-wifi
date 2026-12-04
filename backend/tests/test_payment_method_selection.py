@@ -24,7 +24,15 @@ class PaymentMethodSelectionTests(unittest.TestCase):
 
     def setUp(self):
         self.phone = "6281234567890"
-        self.settings = get_settings().model_copy(update={"doku_bri_va_enabled": True, "doku_bjb_va_enabled": True})
+        self.settings = get_settings().model_copy(
+            update={
+                "environment": "test",
+                "stop_sale_enabled": False,
+                "doku_checkout_enabled": True,
+                "doku_bri_va_enabled": True,
+                "doku_bjb_va_enabled": True,
+            }
+        )
         self.mock_post = mock.patch("httpx.Client.post")
         self.mock_get = mock.patch("httpx.Client.get")
         self.mock_post_fn = self.mock_post.start()

@@ -1,0 +1,38 @@
+{
+  "generated_at": "2026-12-02T05:28:59.053566+00:00",
+  "business_name": "BiConnect",
+  "whatsapp_bot": "6285121114667",
+  "test_customer": "6285899221961",
+  "sku_count": 10,
+  "skus": [
+    "BOT_8JAM_2GB",
+    "BOT_1HARI_5GB",
+    "BOT_3HARI_15GB",
+    "BOT_7HARI_30GB",
+    "BOT_14HARI_50GB",
+    "BOT_30HARI_80GB",
+    "BOT_30HARI_100GB",
+    "BOT_30HARI_150GB_1HP",
+    "BOT_2AKUN_150GB",
+    "BOT_3AKUN_200GB"
+  ],
+  "prices_idr": {
+    "BOT_8JAM_2GB": 5000,
+    "BOT_1HARI_5GB": 10000,
+    "BOT_3HARI_15GB": 20000,
+    "BOT_7HARI_30GB": 30000,
+    "BOT_14HARI_50GB": 50000,
+    "BOT_30HARI_80GB": 80000,
+    "BOT_30HARI_100GB": 100000,
+    "BOT_30HARI_150GB_1HP": 135000,
+    "BOT_2AKUN_150GB": 150000,
+    "BOT_3AKUN_200GB": 200000
+  },
+  "policy_classification": "COMMERCE_NOT_ELIGIBLE",
+  "hosted_image_urls_verified": false,
+  "feed_sha256": {
+    "catalog.csv": "430b74dfd8938bd6e72827d3ffc7c0580d600b59f07206ed5049433f0a2abf80",
+    "catalog.json": "d400550569bfb5f7afa040a411b8ead8c4fcd54b4209cc567d0b1e8c4a9cb2e4"
+  },
+  "images_qa_sheet": "integrations/meta_catalog/images/visual_qa_sheet.png"
+}

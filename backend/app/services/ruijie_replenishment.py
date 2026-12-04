@@ -31,6 +31,7 @@ import uuid
 from app.core.config import Settings, get_settings
 from app.domain.customer_store import CustomerDataStore, get_customer_store
 from app.domain.packages import (
+    BOT_PACKAGE_BY_CODE,
     BOT_PACKAGES,
     get_package_by_code,
     InternetPackage,
@@ -67,108 +68,34 @@ class PackageReplenishmentPolicy:
     max_daily_limit: int = 20
 
 
-# Official BOT Package replenishment policy matrix (M21 Specification)
+# Operational thresholds per SKU; Ruijie user_group_id, auth_profile_id & display_name derive
+# dynamically from canonical BOT_PACKAGE_BY_CODE (Single Source of Truth in packages.py).
+_REPLENISHMENT_THRESHOLDS: dict[str, tuple[int, int, int, int]] = {
+    # code: (low_stock_threshold, target_batch_size, max_inventory_cap, max_daily_limit)
+    "BOT_8JAM_2GB": (3, 5, 30, 20),
+    "BOT_1HARI_5GB": (3, 10, 50, 25),
+    "BOT_3HARI_15GB": (3, 5, 30, 20),
+    "BOT_7HARI_30GB": (3, 5, 30, 20),
+    "BOT_14HARI_50GB": (2, 5, 25, 15),
+    "BOT_30HARI_80GB": (2, 5, 25, 15),
+    "BOT_30HARI_100GB": (2, 5, 25, 15),
+    "BOT_30HARI_150GB_1HP": (2, 4, 20, 10),
+    "BOT_2AKUN_150GB": (2, 4, 20, 10),
+    "BOT_3AKUN_200GB": (2, 4, 20, 10),
+}
+
 OFFICIAL_REPLENISHMENT_POLICIES: dict[str, PackageReplenishmentPolicy] = {
-    "BOT_8JAM_2GB": PackageReplenishmentPolicy(
-        package_code="BOT_8JAM_2GB",
-        display_name="2 GB · 8 Jam",
-        low_stock_threshold=3,
-        target_batch_size=5,
-        max_inventory_cap=30,
-        user_group_id=741674,
-        auth_profile_id="32950535561131570729195171460393",
-        max_daily_limit=20,
-    ),
-    "BOT_1HARI_5GB": PackageReplenishmentPolicy(
-        package_code="BOT_1HARI_5GB",
-        display_name="5 GB · 24 Jam",
-        low_stock_threshold=3,
-        target_batch_size=10,
-        max_inventory_cap=50,
-        user_group_id=741675,
-        auth_profile_id="96141211864576049075804115818652",
-        max_daily_limit=25,
-    ),
-    "BOT_3HARI_15GB": PackageReplenishmentPolicy(
-        package_code="BOT_3HARI_15GB",
-        display_name="15 GB · 3 Hari",
-        low_stock_threshold=3,
-        target_batch_size=5,
-        max_inventory_cap=30,
-        user_group_id=741676,
-        auth_profile_id="08192626599380983348880610812841",
-        max_daily_limit=20,
-    ),
-    "BOT_7HARI_30GB": PackageReplenishmentPolicy(
-        package_code="BOT_7HARI_30GB",
-        display_name="30 GB · 7 Hari",
-        low_stock_threshold=3,
-        target_batch_size=5,
-        max_inventory_cap=30,
-        user_group_id=741679,
-        auth_profile_id="45472609227312587331892947510437",
-        max_daily_limit=20,
-    ),
-    "BOT_14HARI_50GB": PackageReplenishmentPolicy(
-        package_code="BOT_14HARI_50GB",
-        display_name="50 GB · 14 Hari",
-        low_stock_threshold=2,
-        target_batch_size=5,
-        max_inventory_cap=25,
-        user_group_id=430316,
-        auth_profile_id="07247026058832460718608003352989",
-        max_daily_limit=15,
-    ),
-    "BOT_30HARI_80GB": PackageReplenishmentPolicy(
-        package_code="BOT_30HARI_80GB",
-        display_name="80 GB · 30 Hari",
-        low_stock_threshold=2,
-        target_batch_size=5,
-        max_inventory_cap=25,
-        user_group_id=430305,
-        auth_profile_id="40303967522470421851970081290112",
-        max_daily_limit=15,
-    ),
-    "BOT_30HARI_100GB": PackageReplenishmentPolicy(
-        package_code="BOT_30HARI_100GB",
-        display_name="100 GB · 30 Hari",
-        low_stock_threshold=2,
-        target_batch_size=5,
-        max_inventory_cap=25,
-        user_group_id=430317,
-        auth_profile_id="35474051005060156522593662159232",
-        max_daily_limit=15,
-    ),
-    "BOT_30HARI_150GB_1HP": PackageReplenishmentPolicy(
-        package_code="BOT_30HARI_150GB_1HP",
-        display_name="150 GB · 1 HP · 30 Hari",
-        low_stock_threshold=2,
-        target_batch_size=4,
-        max_inventory_cap=20,
-        user_group_id=613337,
-        auth_profile_id="60513786496415563070459272184092",
-        max_daily_limit=10,
-    ),
-    "BOT_2AKUN_150GB": PackageReplenishmentPolicy(
-        package_code="BOT_2AKUN_150GB",
-        display_name="150 GB · 2 HP · 30 Hari",
-        low_stock_threshold=2,
-        target_batch_size=4,
-        max_inventory_cap=20,
-        user_group_id=656991,
-        auth_profile_id="99959192905946466810623180274796",
-        max_daily_limit=10,
-    ),
-    "BOT_3AKUN_200GB": PackageReplenishmentPolicy(
-        package_code="BOT_3AKUN_200GB",
-        display_name="200 GB · 3 HP · 30 Hari",
-        low_stock_threshold=2,
-        target_batch_size=4,
-        max_inventory_cap=20,
-        user_group_id=430320,
-        auth_profile_id="93226783096281228828121093287546",
-        max_daily_limit=10,
-    ),
+    code: PackageReplenishmentPolicy(
+        package_code=code,
+        display_name=BOT_PACKAGE_BY_CODE[code].display_name or code,
+        low_stock_threshold=low,
+        target_batch_size=batch,
+        max_inventory_cap=cap,
+        user_group_id=BOT_PACKAGE_BY_CODE[code].user_group_id or 0,
+        auth_profile_id=BOT_PACKAGE_BY_CODE[code].auth_profile_id or "",
+        max_daily_limit=daily,
+    )
+    for code, (low, batch, cap, daily) in _REPLENISHMENT_THRESHOLDS.items()
 }
 
 

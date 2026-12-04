@@ -602,6 +602,8 @@ function Records({
                   'BOT_30HARI_80GB',
                   'BOT_30HARI_100GB',
                   'BOT_30HARI_150GB_1HP',
+                  'BOT_2AKUN_150GB',
+                  'BOT_3AKUN_200GB',
                   'BOT_30HARI_150GB_2HP',
                   'BOT_30HARI_200GB_3HP',
                   '30HARI_80GB',
@@ -823,14 +825,31 @@ function Records({
 }
 
 function Packages({ refresh, retry }: { refresh: number; retry: () => void }) {
-  const state = useResource<Package[]>('/packages', refresh)
+  const [catalogScope, setCatalogScope] = useState<'BOT' | 'LEGACY'>('BOT')
+  const state = useResource<Package[]>(`/packages?catalog=${catalogScope}`, refresh)
   if (state.loading) return <Loading />
   if (!state.data) return <ErrorState message={state.error || 'Katalog tidak tersedia.'} retry={retry} />
   return (
     <>
       <div className="info-banner">
         <LockKeyhole size={18} />
-        <p>Katalog read-only dari backend. Harga dan profil tidak dapat diubah dari dashboard ini.</p>
+        <p>Katalog read-only dari backend ({catalogScope === 'BOT' ? '10 Paket BOT Aktif Resmi' : '8 Arsip Legacy Deprecated/Mock'}). Harga dan profil tidak dapat diubah dari dashboard ini.</p>
+      </div>
+      <div className="filters" style={{ marginBottom: '12px' }}>
+        <button
+          type="button"
+          className={catalogScope === 'BOT' ? 'primary' : ''}
+          onClick={() => setCatalogScope('BOT')}
+        >
+          Katalog Aktif (10 BOT)
+        </button>
+        <button
+          type="button"
+          className={catalogScope === 'LEGACY' ? 'primary' : ''}
+          onClick={() => setCatalogScope('LEGACY')}
+        >
+          Arsip Legacy (8 Non-Aktif)
+        </button>
       </div>
       <div className="package-grid">
         {state.data.map((item) => (

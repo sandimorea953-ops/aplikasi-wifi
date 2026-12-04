@@ -1,0 +1,20 @@
+[Unit]
+Description=Create encrypted BiConnect Direct Adapter session backup
+ConditionPathIsDirectory=/var/lib/biconnect-direct-adapter/session
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+EnvironmentFile=/etc/biconnect/direct-adapter-backup.env
+ExecStart=/usr/local/libexec/biconnect-direct-adapter-session-backup
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ReadWritePaths=/var/backups/biconnect /var/lib/biconnect-direct-adapter
+StandardOutput=journal
+StandardError=journal

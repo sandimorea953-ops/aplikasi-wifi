@@ -46,6 +46,7 @@ class WhatsAppInteractiveEndToEndTests(unittest.TestCase):
         self.phone_id = "cmvua5domzxbljk9gl7u598tx"
         self.settings = Settings(
             environment="test",
+            stop_sale_enabled=False,
             database_url=None,
             api_co_id_webhook_secret=SecretStr(self.secret),
             api_co_id_mode="MOCK",
@@ -55,7 +56,7 @@ class WhatsAppInteractiveEndToEndTests(unittest.TestCase):
         )
         self.app = create_app(self.settings)
         self.client = TestClient(self.app)
-        self.router = CustomerSessionRouter(recipient=self.test_recipient, max_outbound=60)
+        self.router = CustomerSessionRouter(recipient=self.test_recipient, max_outbound=60, settings=self.settings)
 
     def tearDown(self):
         reset_webhook_state()
@@ -327,7 +328,7 @@ class WhatsAppInteractiveEndToEndTests(unittest.TestCase):
     # 8. FSM TRANSITIONS AND COMPLETE INTERACTIVE JOURNEY
     # -------------------------------------------------------------------------
     def test_08_fsm_complete_journey_transitions(self):
-        r = CustomerSessionRouter(recipient=self.test_recipient)
+        r = CustomerSessionRouter(recipient=self.test_recipient, settings=self.settings)
 
         # 1. Halo -> Main Menu List
         txt, phase, state = r.process("Halo")
@@ -388,7 +389,7 @@ class WhatsAppInteractiveEndToEndTests(unittest.TestCase):
     # 9. STALE CLICKS & SESSION RECOVERY
     # -------------------------------------------------------------------------
     def test_09_stale_clicks_and_session_recovery(self):
-        r = CustomerSessionRouter(recipient=self.test_recipient)
+        r = CustomerSessionRouter(recipient=self.test_recipient, settings=self.settings)
         self.assertEqual(r.state, "MENU")
 
         # Customer in MENU state clicks stale "btn_confirm_pay"
@@ -524,7 +525,7 @@ class WhatsAppInteractiveEndToEndTests(unittest.TestCase):
     # 12. TEXT FALLBACK COMPATIBILITY FOR NON-INTERACTIVE CLIENTS
     # -------------------------------------------------------------------------
     def test_12_text_fallback_compatibility(self):
-        r = CustomerSessionRouter(recipient=self.test_recipient)
+        r = CustomerSessionRouter(recipient=self.test_recipient, settings=self.settings)
         txt, phase, state = r.process("Halo")
         self.assertIn("Menu Utama Layanan WiFi", txt)
         self.assertIn("Beli Voucher WiFi", txt)
@@ -540,7 +541,7 @@ class WhatsAppInteractiveEndToEndTests(unittest.TestCase):
     # 13. BUTTON NAVIGATION: CANCEL, CHANGE PKG, BACK & BREADCRUMBS
     # -------------------------------------------------------------------------
     def test_13_button_navigation_cancel_change_pkg_back(self):
-        r = CustomerSessionRouter(recipient=self.test_recipient)
+        r = CustomerSessionRouter(recipient=self.test_recipient, settings=self.settings)
 
         # 1. Start at Catalog and select 2 GB package
         r.process("", selected_id="pkg_8jam_2gb")
@@ -595,7 +596,7 @@ class WhatsAppInteractiveEndToEndTests(unittest.TestCase):
     # 14. ORDER CONFIRMATION DOES NOT ISSUE VOUCHER UNTIL EXPLICIT CONFIRM
     # -------------------------------------------------------------------------
     def test_14_order_confirmation_does_not_issue_voucher_until_confirm(self):
-        r = CustomerSessionRouter(recipient=self.test_recipient)
+        r = CustomerSessionRouter(recipient=self.test_recipient, settings=self.settings)
         self.assertIsNone(r.active_demo_voucher)
 
         # In PACKAGE_DETAIL, tap Beli Sekarang

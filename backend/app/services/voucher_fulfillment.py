@@ -61,6 +61,7 @@ class VoucherFulfillmentService:
         doku_mode = getattr(self.settings, "doku_mode", "sandbox").lower()
         ruijie_mode = getattr(self.settings, "ruijie_mode", "mock").lower()
         ruijie_prod_enabled = getattr(self.settings, "ruijie_production_enabled", False)
+        live_writes_disabled = bool(getattr(self.settings, "live_writes_disabled", True))
 
         is_sandbox_order = (
             order.order_id.startswith("ORD-SBX")
@@ -70,7 +71,7 @@ class VoucherFulfillmentService:
         if is_sandbox_order:
             return FulfillmentMode.SANDBOX_MOCK
 
-        if ruijie_mode == "mock" or not ruijie_prod_enabled:
+        if ruijie_mode == "mock" or not ruijie_prod_enabled or live_writes_disabled:
             return FulfillmentMode.RUIJIE_READ_ONLY
 
         # Production environment without explicit operator activation gate
@@ -124,6 +125,8 @@ class VoucherFulfillmentService:
             }
 
         # 2. Strict Cross-Validation against Canonical Catalog
+        # Note: checkout endpoints block NEW sales of deprecated SKUs; existing paid
+        # historical/inventory orders keep their fulfillment and audit continuity.
         canonical_pkg = get_package_by_code(order.package_code)
         if not canonical_pkg:
             raise FulfillmentMismatchError(f"Unknown package code in order: {order.package_code}", order=order)
@@ -135,6 +138,16 @@ class VoucherFulfillmentService:
         if order.quota_mb != canonical_pkg.quota_mb:
             raise FulfillmentMismatchError(
                 f"Quota mismatch: order={order.quota_mb}MB, canonical={canonical_pkg.quota_mb}MB",
+                order=order,
+            )
+        if order.duration_minutes != canonical_pkg.duration_minutes:
+            raise FulfillmentMismatchError(
+                f"Duration mismatch: order={order.duration_minutes}m, canonical={canonical_pkg.duration_minutes}m",
+                order=order,
+            )
+        if order.max_devices != canonical_pkg.max_devices:
+            raise FulfillmentMismatchError(
+                f"Device limit mismatch: order={order.max_devices}, canonical={canonical_pkg.max_devices}",
                 order=order,
             )
 

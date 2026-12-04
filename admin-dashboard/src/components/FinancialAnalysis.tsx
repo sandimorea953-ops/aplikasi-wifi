@@ -38,13 +38,13 @@ export const AUTHORITATIVE_BOT_CATALOG: PackageEco[] = [
   {
     code: 'BOT_30HARI_150GB_1HP',
     name: '150 GB · 1 HP · 30 Hari',
-    price: 135000,
+    price: 35000,
     quotaGb: 150,
     durationHours: 720,
     speedMbps: 5,
     maxDevices: 1,
     isPromoTariff: false,
-    promoNote: 'Tarif Resmi Operator (Benchmark 150 GB: Rp 135.000 / 1 HP, Rp 150.000 / 2 HP)',
+    promoNote: 'Harga saat ini sesuai keputusan M57: Rp 35.000 / 1 HP dan Rp 150.000 / 2 HP',
   },
   { code: 'BOT_2AKUN_150GB', name: '150 GB · 2 HP · 30 Hari (Shared)', price: 150000, quotaGb: 150, durationHours: 720, speedMbps: 5, maxDevices: 2 },
   { code: 'BOT_3AKUN_200GB', name: '200 GB · 3 HP · 30 Hari (Shared)', price: 200000, quotaGb: 200, durationHours: 720, speedMbps: 5, maxDevices: 3 },
@@ -55,7 +55,7 @@ export function FinancialAnalysis() {
   const [fixedCostInput, setFixedCostInput] = useState<number>(2500000) // Default: Rp 2.500.000 / bln (Starlink + Listrik)
   const [estGbCostInput, setEstGbCostInput] = useState<number>(300) // Default: Rp 300 / GB variable
   const [selectedGateway, setSelectedGateway] = useState<'DOKU' | 'MAYAR' | 'MIDTRANS'>('DOKU')
-  const [promo150GbPrice, setPromo150GbPrice] = useState<number>(135000) // Authoritative M27 Operator runtime price: Rp 135.000
+  const [promo150GbPrice, setPromo150GbPrice] = useState<number>(35000)
 
   const fixedCostInputId = useId()
   const estGbCostInputId = useId()
@@ -334,11 +334,11 @@ export function FinancialAnalysis() {
                 </tr>
                 <tr>
                   <td><strong>Tarif BOT_30HARI_150GB_1HP</strong></td>
-                  <td>Rp 135.000 (Authoritative M27 Operator Correction)</td>
+                  <td>Rp 35.000 (Harga saat ini sesuai keputusan M57)</td>
                   <td><span className="badge badge-configured">CONFIGURED</span></td>
                   <td>
-                    Otorisasi definitif operator M27 (Rp 135.000 menggantikan tarif promo M20.2 Rp 35.000). Pemodelan
-                    sensitivitas dapat disimulasikan pada tab simulasi.
+                    Harga M57 menggantikan asumsi operasional M27 sebesar Rp 135.000. Snapshot pesanan historis tetap
+                    menggunakan harga saat pembelian; pemodelan sensitivitas dapat disimulasikan pada tab simulasi.
                   </td>
                 </tr>
                 <tr>
@@ -605,10 +605,10 @@ export function FinancialAnalysis() {
                   max="200000"
                   step="5000"
                   value={promo150GbPrice}
-                  onChange={(e) => setPromo150GbPrice(Math.max(10000, parseInt(e.target.value) || 135000))}
+                  onChange={(e) => setPromo150GbPrice(Math.max(10000, parseInt(e.target.value) || 35000))}
                 />
               </div>
-              <small>Approved Runtime: Rp 135.000 | Eksperimen Promo Lama: Rp 35.000</small>
+              <small>Harga saat ini sesuai M57: Rp 35.000 | Asumsi operasional M27 sebelumnya: Rp 135.000</small>
             </label>
           </div>
 

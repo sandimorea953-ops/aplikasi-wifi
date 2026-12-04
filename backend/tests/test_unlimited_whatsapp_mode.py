@@ -49,6 +49,7 @@ class UnlimitedWhatsAppModeTestSuite(unittest.TestCase):
 
         self.settings_unlimited = Settings(
             environment="test",
+            stop_sale_enabled=False,
             database_url=None,
             api_co_id_mode="PILOT",
             api_co_id_native_enabled=False,

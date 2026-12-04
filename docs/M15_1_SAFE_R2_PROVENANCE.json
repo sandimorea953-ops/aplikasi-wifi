@@ -1,0 +1,34 @@
+{
+  "release": "/opt/biconnect/releases/v2026.11.11-m11-m14-safe-r2",
+  "active": "/opt/biconnect/releases/v2026.11.11-m11-m14-safe-r2",
+  "host": "biconnectadmin@139.190.99.196",
+  "retrieved_utc": "2026-11-11T14:51:04.689123+00:00",
+  "method": "SSH strict host key; sudo read-only allowlist; SHA256 of received bytes",
+  "excluded": [
+    "environment",
+    ".private",
+    "database",
+    "customer data",
+    "logs",
+    "keys"
+  ],
+  "sha256": {
+    "backend/app/domain/customer_store.py": "475d013526cf945fc423f0809bc43e3c8650dab2148d3822881edf85798f14db",
+    "backend/app/domain/order_snapshot.py": "9c96d49457c9fb0b9892cf5fa42bfdc3174872f198e537f48c0c020268ced622",
+    "backend/app/domain/packages.py": "56489e9b2df7fbd840e4770420c0eaa723fed62355565adcfbd5fae9dfdd8b45",
+    "backend/app/domain/voucher_inventory.py": "02abcc974627d1533d7bfd5a754638eeebc26e437d48900b827a354ddfaf0311",
+    "backend/app/domain/interactive_messages.py": "78fae9be074565f5c492e9e9ee7392f8483c748cd91c1ec61bfe5eed6065d464",
+    "backend/app/core/config.py": "cbece1e55864f34849119101d83ea9437d3f2c871c2ec68b036e44308beb0fcd",
+    "backend/app/core/voucher_crypto.py": "443e3086296b1c7b6732f2252e1ed831bf8014b1afe55dc93b51b3ab0fbf7025",
+    "backend/app/integrations/whatsapp/channel_registry.py": "fcf333077c767103356e70ec85862d82131d5443a953c517c339c9fb0fe8b9fd",
+    "backend/app/services/outbox_worker.py": "3f2b014f5975dd2316730db8529925e432ab49d47005f269436172e521ed27ce",
+    "backend/app/services/reminder_service.py": "c67202bad1d50f283a0ebbd846faedf32af8ead80f06463c1d6c21f40cd75038",
+    "backend/app/services/voucher_fulfillment.py": "8061b10e5a0a9518ab7481c86e9d6aabdabd36a900024d39f2e598ae9e9d7648",
+    "backend/scripts/migrate_customer_vault_to_postgres.py": "7f19d777f0878be1608587561c37f5367f21eb56a507ab35537fd1f86afc5328",
+    "backend/requirements.txt": "0269830e9ec0dab7c18c6681367b76d23f918b9e8fabd60679b321a1d38548fb",
+    "deploy/nginx/biconnect-api.conf": "84e2cf9df1aae6fd8cdbd8063e51684485329fe7e753f52dff868af18a947275",
+    "deploy/nginx/biconnect-admin.conf": "f5f4dfa23ad95c4502816ae41b7e6c071908fb97e156ea065a840d4656e5ecb9",
+    "deploy/systemd/biconnect-backend.service": "326d2ef857f170a5b0857908b14dc7fc69cdc49621e07af22c17ad0ed43f028e",
+    "deploy/systemd/biconnect-worker.service": "24fed88bf6954f2e1c855fa2cb700fa991497e9a6dd945c958da48f7a335672e"
+  }
+}

@@ -28,7 +28,7 @@ import time
 from typing import Any
 import uuid
 
-from app.domain.packages import PACKAGES, InternetPackage, get_package_by_code
+from app.domain.packages import BOT_PACKAGES, PACKAGES, InternetPackage, get_active_bot_packages, get_package_by_code, is_package_blocked
 from app.domain.interactive_messages import list_message, buttons_message
 from app.domain.whatsapp_contract import CustomerInboundMessage, CustomerOutboundMessage
 from app.domain.order_snapshot import (
@@ -246,13 +246,6 @@ class CustomerSessionRouter:
         telemetry_service: Any | None = None,
         auto_unbind_simulated: bool = False,
     ):
-        if packages is not None:
-            self.packages = packages
-        elif os.getenv("BICONNECT_CATALOG_MODE", "").upper() == "BOT":
-            from app.domain.packages import BOT_PACKAGES
-            self.packages = BOT_PACKAGES
-        else:
-            self.packages = PACKAGES
         self.recipient = re.sub(r"\D", "", recipient)
         self.max_outbound = max_outbound
         self.unlimited = unlimited
@@ -260,18 +253,30 @@ class CustomerSessionRouter:
         self.settings = settings or get_settings()
         self.telemetry_service = telemetry_service
         self.auto_unbind_simulated = bool(auto_unbind_simulated)
+        settings_catalog_mode = (getattr(self.settings, "catalog_mode", None) or "").upper()
+        env_catalog_mode = os.getenv("BICONNECT_CATALOG_MODE", "").upper()
+        is_prod_env = (
+            os.getenv("BICONNECT_ENVIRONMENT", "").lower() == "production"
+            or getattr(self.settings, "environment", "").lower() == "production"
+        )
+        if packages is not None:
+            self.packages = packages
+        elif settings_catalog_mode == "BOT" or env_catalog_mode == "BOT" or is_prod_env:
+            self.packages = get_active_bot_packages()
+        else:
+            self.packages = PACKAGES
 
         # Strict Security Boundary (P0): In production, simulated payment bypass is FORCIBLY disabled.
         env = os.getenv("BICONNECT_ENVIRONMENT", "").lower() or os.getenv("ENVIRONMENT", "").lower()
         settings_env = getattr(self.settings, "environment", "").lower() if self.settings else ""
-        is_prod = env == "production" or settings_env == "production"
+        is_prod = env == "production" or settings_env in ("production", "staging")
         is_test = "unittest" in sys.modules or "pytest" in sys.modules or bool(os.getenv("PYTEST_CURRENT_TEST"))
         if is_prod:
             self.allow_simulated_payment = False
         elif allow_simulated_payment is not None:
             self.allow_simulated_payment = bool(allow_simulated_payment)
         else:
-            if bool(getattr(self.settings, "stop_sale_enabled", False)):
+            if bool(getattr(self.settings, "stop_sale_enabled", True)):
                 self.allow_simulated_payment = False
             else:
                 self.allow_simulated_payment = True if is_test else False
@@ -297,17 +302,24 @@ class CustomerSessionRouter:
         """
         if self.allow_simulated_payment:
             return False
-        return bool(getattr(self.settings, "stop_sale_enabled", False))
+        return bool(getattr(self.settings, "stop_sale_enabled", True))
 
     def _match_pkg(self, text: str, selected_id: str) -> InternetPackage | None:
         clean_text = (text or "").strip().lower()
         clean_sel = (selected_id or "").strip().lower()
+        active_by_code = {p.code: p for p in self.packages}
 
         # 1. Exact or partial match on row/button selected_id
         if clean_sel:
+            blocked, _ = is_package_blocked(clean_sel)
+            if blocked:
+                return None
             pkg = get_package_by_code(clean_sel)
             if pkg:
-                return pkg
+                if pkg.code in active_by_code:
+                    return active_by_code[pkg.code]
+                if getattr(pkg, "mock_only", False) and self._is_mock_only_blocked(pkg):
+                    return pkg
             for p in self.packages:
                 p_code = p.code.lower()
                 if clean_sel == f"pkg_{p_code}" or clean_sel == p_code or p_code in clean_sel or clean_sel in f"pkg_{p_code}":
@@ -315,9 +327,15 @@ class CustomerSessionRouter:
 
         # 2. Match on text input
         if clean_text:
+            blocked, _ = is_package_blocked(clean_text)
+            if blocked:
+                return None
             pkg = get_package_by_code(clean_text)
             if pkg:
-                return pkg
+                if pkg.code in active_by_code:
+                    return active_by_code[pkg.code]
+                if getattr(pkg, "mock_only", False) and self._is_mock_only_blocked(pkg):
+                    return pkg
             for p in self.packages:
                 p_code = p.code.lower()
                 if clean_text == p_code:
@@ -329,10 +347,20 @@ class CustomerSessionRouter:
                 if flat_code in flat_text or flat_text in flat_code:
                     return p
 
-            # Match keywords like "190gb", "140gb", "80gb", "50gb", "25gb", "12gb", "5gb", "2gb"
-            for p in self.packages:
+            # Match quota keywords safely on digit boundaries (avoid "15gb" matching "5gb")
+            is_multi_2 = "2hp" in flat_text or "2akun" in flat_text
+            is_multi_3 = "3hp" in flat_text or "3akun" in flat_text
+            for p in sorted(self.packages, key=lambda item: (-item.quota_mb, item.max_devices)):
                 quota_str = f"{p.quota_mb // 1024}gb"
-                if quota_str in flat_text:
+                if re.search(rf"(?<!\d){quota_str}", flat_text):
+                    if p.quota_mb == 153600:
+                        if is_multi_2 and p.max_devices == 2:
+                            return p
+                        if not is_multi_2 and p.max_devices == 1:
+                            return p
+                        continue
+                    if p.quota_mb == 204800 and is_multi_3:
+                        return p
                     return p
 
         return None
@@ -417,9 +445,17 @@ class CustomerSessionRouter:
     # INTERACTIVE BUILDERS
     # -------------------------------------------------------------------------
     def get_menu_interactive(self) -> dict:
+        rows = MAIN_MENU_ROWS
+        if len(self.packages) != 8:
+            rows = [
+                {**row, "description": f"Katalog {len(self.packages)} paket resmi BiConnect"}
+                if row["id"] == "menu_buy"
+                else row
+                for row in MAIN_MENU_ROWS
+            ]
         return list_message(
             body="Selamat datang di BiConnect! Pilih layanan yang ingin digunakan.",
-            rows=MAIN_MENU_ROWS,
+            rows=rows,
             button="Lihat Menu",
             header="BiConnect WiFi",
             section_title="Layanan BiConnect",
@@ -459,7 +495,8 @@ class CustomerSessionRouter:
 
     def get_detail_interactive(self, pkg: InternetPackage) -> dict:
         if not self._is_stop_sale_active and not self._is_mock_only_blocked(pkg):
-            self.stage_package(pkg)
+            if not self.current_order or self.current_order.package_code != pkg.code:
+                self.stage_package(pkg)
         else:
             self.last_selected_pkg = pkg
         dur = f"{pkg.duration_minutes // 1440} Hari" if pkg.duration_minutes >= 1440 else f"{pkg.duration_minutes // 60} Jam"
@@ -1365,6 +1402,50 @@ class CustomerSessionRouter:
             ]
         return buttons_message(body=body, buttons=buttons)
 
+    def get_order_status_text(self) -> str:
+        """Returns authoritative order, payment, and voucher fulfillment status for the customer."""
+        order = self.store.get_latest_order_for_customer(self.recipient) or self.current_order
+        if not order:
+            return (
+                "📦 *STATUS PESANAN BICONNECT*\n\n"
+                "Belum ada pesanan yang tercatat pada nomor WhatsApp ini.\n"
+                "Balas *'Paket'* untuk memilih paket internet atau *'Menu'* untuk kembali."
+            )
+        price_str = f"Rp{order.price_idr:,}".replace(",", ".")
+        voucher = self.store.get_voucher_by_order_id(order.order_id)
+        lines = [
+            "📦 *STATUS PESANAN BICONNECT*",
+            "",
+            f"• No. Pesanan: *`{order.order_id}`*",
+            f"• Paket: *{order.package_code}* ({order.quota_mb // 1024} GB / {order.max_devices} HP)",
+            f"• Harga: *{price_str}*",
+            f"• Status Order: *{order.order_status.value}*",
+            f"• Status Pembayaran: *{order.payment_status.value}*",
+        ]
+        if voucher and order.payment_status == PaymentStatus.PAID:
+            lines.extend([
+                f"• Kode Voucher: *`{voucher.code}`*",
+                f"• Kata Sandi: *`{voucher.hotspot_password or '-'}`*",
+            ])
+        elif order.payment_status != PaymentStatus.PAID:
+            lines.append("• Keterangan: _Menunggu konfirmasi pembayaran terverifikasi._")
+        lines.append("\nBalas *'Cek Voucher'* untuk daftar voucher atau *'Menu'* untuk kembali.")
+        return "\n".join(lines)
+
+    def get_order_status_interactive(self) -> dict:
+        order = self.store.get_latest_order_for_customer(self.recipient) or self.current_order
+        if not order:
+            return buttons_message(
+                body=self.get_order_status_text(),
+                buttons=[("btn_katalog", "Lihat Paket"), ("btn_main_menu", "Menu Utama")],
+            )
+        buttons = [("btn_main_menu", "Menu Utama")]
+        if order.payment_status == PaymentStatus.PAID:
+            buttons.insert(0, ("btn_voucher_list", "Daftar Voucher"))
+        else:
+            buttons.insert(0, ("btn_check_payment", "Cek Status Bayar"))
+        return buttons_message(body=self.get_order_status_text(), buttons=buttons)
+
     def get_support_interactive(self) -> dict:
         body = (
             "📞 *BANTUAN & CUSTOMER CARE BICONNECT*\n\n"
@@ -2111,10 +2192,16 @@ class CustomerSessionRouter:
         # ---------------------------------------------------------------------
         if self.state == "MENU":
             # Item 1: Beli Voucher
-            if text in ("1", "beli", "paket", "katalog", "beli voucher") or sel == "menu_buy":
+            if text in ("1", "beli", "paket", "beli paket", "katalog", "beli voucher") or sel == "menu_buy":
                 self.state = "CATALOG"
                 self.last_interactive = self.get_packages_interactive()
                 return (self.get_packages_text(), "PACKAGES_REPLY", self.state)
+
+            # Item 1b: Cek Pesanan / Status Pesanan (Phase C)
+            elif text in ("cek pesanan", "status pesanan", "pesanan saya", "order saya", "status") or sel in ("btn_order_status", "menu_order_status"):
+                self.state = "ORDER_STATUS"
+                self.last_interactive = self.get_order_status_interactive()
+                return (self.get_order_status_text(), "ORDER_STATUS_REPLY", self.state)
 
             # Item 2: Cek Kuota
             elif text in ("2", "kuota", "cek kuota", "sisa kuota", "masa aktif") or sel in ("menu_quota", "btn_quota"):
@@ -2122,8 +2209,8 @@ class CustomerSessionRouter:
                 self.last_interactive = self.get_quota_interactive()
                 return (self.get_quota_text(), "QUOTA_REPLY", self.state)
 
-            # Item 2b: Daftar Voucher (P2)
-            elif text in ("daftar voucher", "voucher saya", "list voucher", "semua voucher") or sel in ("btn_voucher_list", "menu_vouchers"):
+            # Item 2b: Daftar / Cek Voucher (P2)
+            elif text in ("cek voucher", "voucher", "daftar voucher", "voucher saya", "list voucher", "semua voucher") or sel in ("btn_voucher_list", "menu_vouchers"):
                 self.state = "VOUCHER_LIST"
                 self.last_interactive = self.get_voucher_list_interactive()
                 return (self.get_voucher_list_text(), "VOUCHER_LIST_REPLY", self.state)
@@ -2197,7 +2284,22 @@ class CustomerSessionRouter:
                 self.last_interactive = self.get_menu_interactive()
                 return (self.get_menu_text(), "MENU_REPLY", self.state)
 
-            if text in [str(i) for i in range(1, 9)]:
+            if text in ("bantuan", "help", "support", "cs", "admin") or sel in ("menu_support", "btn_support"):
+                self.state = "SUPPORT"
+                self.last_interactive = self.get_support_interactive()
+                return (self.get_support_text(), "SUPPORT_REPLY", self.state)
+
+            if text in ("cek pesanan", "status pesanan", "pesanan saya", "order saya", "status") or sel in ("btn_order_status", "menu_order_status"):
+                self.state = "ORDER_STATUS"
+                self.last_interactive = self.get_order_status_interactive()
+                return (self.get_order_status_text(), "ORDER_STATUS_REPLY", self.state)
+
+            if text in ("cek voucher", "voucher", "daftar voucher", "voucher saya", "list voucher", "semua voucher") or sel in ("btn_voucher_list", "menu_vouchers"):
+                self.state = "VOUCHER_LIST"
+                self.last_interactive = self.get_voucher_list_interactive()
+                return (self.get_voucher_list_text(), "VOUCHER_LIST_REPLY", self.state)
+
+            if text in [str(i) for i in range(1, len(sorted_pkgs) + 1)]:
                 idx = int(text) - 1
                 pkg = sorted_pkgs[idx]
                 if self._is_mock_only_blocked(pkg):
@@ -2277,6 +2379,8 @@ class CustomerSessionRouter:
             # If customer picks another package directly:
             pkg = self._match_pkg(text, sel)
             if pkg:
+                if self._is_mock_only_blocked(pkg):
+                    return self._mock_only_reply(pkg)
                 self.stage_package(pkg)
                 self.state = "PACKAGE_DETAIL"
                 self.last_interactive = self.get_detail_interactive(pkg)
@@ -2375,6 +2479,8 @@ class CustomerSessionRouter:
             # If customer picks another package directly:
             pkg = self._match_pkg(text, sel)
             if pkg:
+                if self._is_mock_only_blocked(pkg):
+                    return self._mock_only_reply(pkg)
                 self.stage_package(pkg)
                 self.state = "PACKAGE_DETAIL"
                 self.last_interactive = self.get_detail_interactive(pkg)
@@ -2924,15 +3030,20 @@ class CustomerSessionRouter:
             return (self.get_menu_text(), "MENU_REPLY", self.state)
 
         # ---------------------------------------------------------------------
-        # STATE: QUOTA / HISTORY / SUPPORT
+        # STATE: QUOTA / HISTORY / SUPPORT / ORDER_STATUS
         # ---------------------------------------------------------------------
-        elif self.state in ("QUOTA", "HISTORY", "SUPPORT"):
+        elif self.state in ("QUOTA", "HISTORY", "SUPPORT", "ORDER_STATUS"):
+            if text in ("cek pesanan", "status pesanan", "pesanan saya", "order saya", "status") or sel in ("btn_order_status", "menu_order_status"):
+                self.state = "ORDER_STATUS"
+                self.last_interactive = self.get_order_status_interactive()
+                return (self.get_order_status_text(), "ORDER_STATUS_REPLY", self.state)
+
             if text in ("2", "kuota", "cek kuota", "sisa kuota", "masa aktif") or sel in ("menu_quota", "btn_quota"):
                 self.state = "QUOTA"
                 self.last_interactive = self.get_quota_interactive()
                 return (self.get_quota_text(), "QUOTA_REPLY", self.state)
 
-            if text in ("daftar voucher", "voucher saya", "list voucher", "semua voucher", "daftar") or sel in ("btn_voucher_list", "menu_vouchers"):
+            if text in ("cek voucher", "voucher", "daftar voucher", "voucher saya", "list voucher", "semua voucher", "daftar") or sel in ("btn_voucher_list", "menu_vouchers"):
                 self.state = "VOUCHER_LIST"
                 self.last_interactive = self.get_voucher_list_interactive()
                 return (self.get_voucher_list_text(), "VOUCHER_LIST_REPLY", self.state)
@@ -2947,10 +3058,15 @@ class CustomerSessionRouter:
                 self.last_interactive = self.get_repurchase_interactive()
                 return (self.get_repurchase_text(), "REPURCHASE_REPLY", self.state)
 
-            if text in ("1", "beli", "beli voucher", "katalog"):
+            if text in ("1", "beli", "paket", "beli paket", "beli voucher", "katalog"):
                 self.state = "CATALOG"
                 self.last_interactive = self.get_packages_interactive()
                 return (self.get_packages_text(), "PACKAGES_REPLY", self.state)
+
+            if text in ("6", "bantuan", "help", "support", "cs") or sel in ("menu_support", "btn_support"):
+                self.state = "SUPPORT"
+                self.last_interactive = self.get_support_interactive()
+                return (self.get_support_text(), "SUPPORT_REPLY", self.state)
 
             if sel == "btn_devices":
                 self.state = "DEVICES"

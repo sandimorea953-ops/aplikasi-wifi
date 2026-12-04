@@ -1,0 +1,26 @@
+# BICONNECT — APPLICATION, CRYPTOGRAPHIC & INFRASTRUCTURE SECURITY AUDIT
+
+**Audit Scope:** Full backend (`backend/app`), frontends (`admin-dashboard`, `public-web`, `whatsapp-bot`), local site probe (`local_agent`), Ubuntu deployment stack (`deploy/`), and Git repository hygiene.
+
+---
+
+## 1. Security Hardening Controls Implemented & Verified
+
+| Control Domain | Implemented Safeguard | Verification Evidence |
+| :--- | :--- | :--- |
+| **Voucher Encryption at Rest** | `VoucherKeyring` (`backend/app/core/voucher_crypto.py`) enforces AES-256-GCM (96-bit `os.urandom(12)` nonce, 128-bit auth tag, tamper-detecting `InvalidTag`). `VoucherKeyring.from_env` fails closed in `environment == "production"` if default dev key is left unset/unchanged. | `test_voucher_crypto` (7/7 PASS); `test_02_settings_production_readiness_fails_closed_without_secrets` PASS |
+| **Production Configuration Gate** | `Settings.validate_production_readiness()` (`backend/app/core/config.py`) rejects default/missing `voucher_encryption_key`, `vault_secret`, missing `admin_password_hash`, `api_co_id` credentials without secret when active, and DOKU production mode missing `doku_production_enabled` or credentials. `/ready` reports degraded status if validation errors exist without leaking secret values. | `dry_run_ubuntu_vps.py` Check #6 (`[]`); `test_02_settings_production_readiness_fails_closed_without_secrets` PASS |
+| **Admin Authentication & Transport** | `backend/app/core/admin_auth.py`: HTTP Basic Auth with PBKDF2-SHA256 (600,000 iterations), sliding-window lockout (`AdminAuthLimiter`), read-only CORS GET-only policy in `main.py`, and production HTTPS verification (`request.url.scheme == "https"`). Further wrapped on VPS by Nginx `127.0.0.1:8793` CSP/X-Frame-Options/no-store + Cloudflare Zero Trust Access. | `test_admin` (16/16 SQLite PASS); `test_08_admin_ops_health_panel_requires_auth_and_works` PASS |
+| **Order API Authentication & Signature Checks** | `caller_scope` (`orders.py`) validates `X-API-Key` & `stop_sale_enabled`. DOKU Checkout webhook validates HMAC-SHA256 signature & invoice amount; SNAP VA webhook validates HMAC-SHA512 symmetric signature & exact amount; API.CO.ID native webhook validates HMAC signature + clock skew + streams body capped at `64 KB` + bounds `_active_sessions` (max 5,000 entries). | `test_orders`, `test_doku_notification_webhook`, `test_api_co_id_webhook_endpoint`, `test_payment_authorization_boundary` all PASS |
+| **AI Telemetry Agent Security** | `POST /network-ai/telemetry/report` (`network_controller.py`) enforces `local_agent_enabled`, per-agent HMAC-SHA256 or Bearer auth (`local_agent_tokens_json`), timestamp skew window (`-60s` to `+300s`), replay nonce cache, `32 KB` body cap, rate limit (`local_agent_rate_limit_per_minute`) checked *after* auth, and strict `SIMULATED` provenance tag separation. `/admin/network-ai/*` routes moved behind `require_admin`. | `test_ai_network_controller` (11/11 PASS); `test_09_local_agent_bounded_queue_hmac_to_backend_e2e` PASS |
+| **PII & Secret Masking** | Public `/webhooks/api-co-id/native` GET probe and `ReminderSchedulerWorker.get_status()` strip plaintext `voucher_code` and customer phones. `voucher_fulfillment.py`, `doku_reconciliation.py`, `outbox_worker.py`, `inventory_cli.py`, and `OpsHealthPanelResponse` mask phone numbers (`628***`) and voucher codes (`RJ-***-1234`). | `test_03_readiness_probe_and_no_reminder_pii_leak`, `test_05`, `test_06`, `contracts.test.ts` all PASS |
+| **Refund Settlement Gate** | Production refunds reject unverified status strings (`SETTLED`, `TRANSFER`, `DISBURSED` alone); require explicit settlement proof (`REFUND_VERIFIED`, `verifier_id`, or `PROVIDER_API_CHECKED`). | `test_refund_semantics` (13/13 PASS), `test_real_voucher_inventory` (9/9 PASS), `test_06` PASS |
+| **OS & VPS Firewall Isolation** | Services listen solely on `127.0.0.1:8792` and `127.0.0.1:8793`. UFW blocks all incoming ports except OpenSSH (`PasswordAuthentication no`). Application runs under `biconnect` nologin user with `ProtectSystem=strict`, `ProtectHome=yes`, `NoNewPrivileges=yes`, `MemoryMax`. `/docs` & `/openapi.json` disabled when `environment == "production"`. | Verified in `deploy/scripts/bootstrap_vps.sh`, `deploy/systemd/*.service`, `backend/app/main.py` |
+| **Frontend & Repository Secret Scan** | `npm run check:bundle` across `admin-dashboard`, `public-web`, `whatsapp-bot` scans all built assets (`0` credential patterns found). `git ls-files` confirms `0` `.env`, `.pem`, `.key`, `.sqlite`, `ruijie_api`, or `.private` files tracked. | Verified (`exit code 0` across all 3 frontends and Git index check) |
+
+---
+
+## 2. Residual Accepted Operational Conditions
+
+1. **Nginx Proxy Loopback Header Trust:** `uvicorn` runs with `--proxy-headers --forwarded-allow-ips=127.0.0.1`. Because UFW blocks direct access to ports `8792`/`8793` and Nginx hardcodes `proxy_set_header X-Forwarded-Proto https;` while `cloudflared` connects locally, header spoofing from untrusted public clients is blocked.
+2. **External Endpoint Gates Pending Live Activation:** `api.biconnect.click` WAF rule blocking `/admin*` (alongside `cloudflared` ingress `/admin* -> 404` guard) and Cloudflare Zero Trust Access policy on `admin.biconnect.click` must be configured by operator in Cloudflare Dashboard during Phase 4 of the deployment runbook.

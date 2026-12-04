@@ -1,0 +1,18 @@
+[Unit]
+Description=BiConnect FastAPI Hotspot Voucher Engine
+After=network.target
+
+[Service]
+Type=simple
+User=biconnect
+WorkingDirectory=/opt/biconnect/backend
+Environment="PYTHONPATH=/opt/biconnect/backend"
+EnvironmentFile=/opt/biconnect/.env
+ExecStart=/opt/biconnect/backend/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8792 --workers 2 --log-level info
+Restart=always
+RestartSec=5
+KillMode=process
+LimitNOFILE=65535
+
+[Install]
+WantedBy=multi-user.target

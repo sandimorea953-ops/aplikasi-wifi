@@ -1,0 +1,12 @@
+[Unit]
+Description=Periodic BiConnect Direct Adapter health check
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=1min
+AccuracySec=15s
+Persistent=true
+Unit=biconnect-direct-adapter-healthcheck.service
+
+[Install]
+WantedBy=timers.target

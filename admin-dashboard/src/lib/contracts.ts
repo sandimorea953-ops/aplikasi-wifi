@@ -100,7 +100,7 @@ export function validateAdminResponse(path: string, value: unknown): unknown {
     }
     return value
   }
-  if (route==='/packages') {
+  if (route.split('?')[0] === '/packages') {
     list(value).forEach(v=>{ const r=obj(v);str(r.code);['price_idr','quota_mb','duration_minutes','max_devices','speed_mbps'].forEach(k=>num(r[k]));nullable(r.user_group_id,num) });return value
   }
   if (route.startsWith('/simulator')) {

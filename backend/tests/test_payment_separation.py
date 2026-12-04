@@ -23,8 +23,13 @@ class PaymentSeparationTestSuite(unittest.TestCase):
     def setUp(self):
         self.store = get_customer_store()
         self.store.clear_all()
+        from app.core.config import Settings
         self.phone = "62895618314660"
-        self.router = CustomerSessionRouter(recipient=self.phone, store=self.store)
+        self.router = CustomerSessionRouter(
+            recipient=self.phone,
+            store=self.store,
+            settings=Settings(_env_file=None, environment="test", stop_sale_enabled=False),
+        )
 
     def tearDown(self):
         self.store.clear_all()

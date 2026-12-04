@@ -1,0 +1,58 @@
+[Unit]
+Description=BiConnect WhatsApp Direct Adapter (loopback only; safe MOCK default)
+After=network-online.target biconnect-backend.service
+Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=biconnect-wa
+Group=biconnect-wa
+WorkingDirectory=/opt/biconnect/direct-adapter/current
+EnvironmentFile=/etc/biconnect/direct-adapter.env
+Environment=BICONNECT_ENVIRONMENT=production
+Environment=BICONNECT_DIRECT_ADAPTER_MODE=MOCK
+Environment=BICONNECT_EXPERIMENTAL_BAILEYS_ENABLED=false
+Environment=BICONNECT_BAILEYS_BOT_CATALOG_AUTO_INIT=false
+Environment=BICONNECT_DIRECT_ADAPTER_AUTO_REPLY_INBOUND=false
+Environment=BICONNECT_DIRECT_ADAPTER_HOST=127.0.0.1
+Environment=BICONNECT_DIRECT_ADAPTER_PORT=8788
+Environment=BICONNECT_DIRECT_ADAPTER_DB_PATH=/var/lib/biconnect-direct-adapter/adapter.sqlite
+Environment=BICONNECT_DIRECT_ADAPTER_SESSION_PATH=/var/lib/biconnect-direct-adapter/session
+Environment=BICONNECT_API_CO_ID_PILOT_STOP_FILE=/etc/biconnect/direct-adapter.stop
+Environment=NODE_ENV=production
+UMask=0077
+StateDirectory=biconnect-direct-adapter
+StateDirectoryMode=0700
+RuntimeDirectory=biconnect-direct-adapter
+RuntimeDirectoryMode=0750
+ExecStartPre=/usr/bin/test -f /etc/biconnect/direct-adapter.stop
+ExecStartPre=/usr/local/libexec/biconnect-direct-adapter-safe-config
+ExecStart=/usr/bin/flock --nonblock --no-fork /var/lib/biconnect-direct-adapter/instance.lock /opt/biconnect/node-v24.21.0/bin/node /opt/biconnect/direct-adapter/current/dist/index.js
+Restart=on-failure
+RestartSec=5
+KillMode=mixed
+TimeoutStopSec=30
+LimitNOFILE=65535
+MemoryMax=768M
+CPUQuota=60%
+TasksMax=256
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+LockPersonality=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ReadWritePaths=/var/lib/biconnect-direct-adapter
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=biconnect-direct-adapter
+
+[Install]
+WantedBy=multi-user.target

@@ -114,8 +114,10 @@ class TestIndependentPriceIntegrity(unittest.TestCase):
             pass
 
     def setUp(self):
+        from app.core.config import Settings
         self.store.clear_all()
-        self.router = CustomerSessionRouter(recipient=self.phone, store=self.store)
+        self._test_settings = Settings(_env_file=None, environment="test", stop_sale_enabled=False)
+        self.router = CustomerSessionRouter(recipient=self.phone, store=self.store, settings=self._test_settings)
 
     def test_01_all_8_packages_independent_catalog_pricing(self):
         """Verify packages.py domain models match independent truth values."""
@@ -261,6 +263,7 @@ class TestIndependentPriceIntegrity(unittest.TestCase):
             ("30HARI_190GB_3HP", "Rp200.000"),
         ]
         for code, expected_price_str in tiers:
+            self.store.clear_all()
             pkg = get_package_by_code(code)
             order = OrderSnapshot.from_package(pkg, self.phone).with_status(OrderStatus.FULFILLED, PaymentStatus.PAID)
             self.store.save_order(order)
@@ -299,7 +302,7 @@ class TestIndependentPriceIntegrity(unittest.TestCase):
         self.assertNotIn("ORD-SIM-01", history_real)
 
         # 3. Different customer with zero orders gets empty prompt, never another customer's data
-        other_router = CustomerSessionRouter(recipient="628123456789", store=self.store)
+        other_router = CustomerSessionRouter(recipient="628123456789", store=self.store, settings=self._test_settings)
         other_history = other_router.get_history_text()
         self.assertIn("Belum ada riwayat transaksi", other_history)
         self.assertNotIn(real_order.order_id, other_history)

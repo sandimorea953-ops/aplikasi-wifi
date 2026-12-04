@@ -30,6 +30,7 @@ class NativeInformationTests(unittest.TestCase):
             max_outbound=8,sender='6280000000001',recipient='6280000000000',phone_id='offline-business',
             approval_reference='offline-new-native-approval',consent_reference='offline-owner-consent')
         self.store=NativeStore(self.root/'native.sqlite',self.config);self.store.arm(self.permit)
+        with self.store.db() as db:db.execute('UPDATE native_sessions SET fence=?',((utc()-timedelta(seconds=10)).isoformat(),))
         self.sent=[];self.status=200;self.timeout=False;self.contract=FixtureContract();self.seq=0
         def handler(request):
             self.assertEqual(request.url.host,'chat.api.co.id');self.assertEqual(request.method,'POST')
@@ -111,6 +112,7 @@ class NativeInformationTests(unittest.TestCase):
                 self.status=status;self.reset()
                 # Isolated new store each case; never clear ambiguity to retry it.
                 self.store=NativeStore(self.root/(str(status)+'.sqlite'),self.config);self.store.arm(self.permit)
+                with self.store.db() as db:db.execute('UPDATE native_sessions SET fence=?',((utc()-timedelta(seconds=10)).isoformat(),))
                 self.sender=NativePilotSender(self.config,self.permit,self.store,self.contract,transport=self.transport)
                 event=self.event()
                 before=len(self.sent)

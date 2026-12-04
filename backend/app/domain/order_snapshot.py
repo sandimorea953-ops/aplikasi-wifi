@@ -170,6 +170,7 @@ class VoucherSnapshot:
     status: str = "ACTIVE"
     created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     hotspot_password: str = ""
+    order_id: str | None = None
 
     @classmethod
     def from_order(
@@ -203,6 +204,7 @@ class VoucherSnapshot:
             bound_devices=devices,
             status="ACTIVE",
             hotspot_password=pw,
+            order_id=order.order_id,
         )
 
     def __getitem__(self, item: str):

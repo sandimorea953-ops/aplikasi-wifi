@@ -1,9 +1,10 @@
 """Information-only native navigation. No database/payment/provisioning imports."""
+import os
 import uuid
 from datetime import datetime,timedelta,timezone
 from pydantic import BaseModel,ConfigDict,Field,field_validator,model_validator
 from typing import Literal
-from app.domain.packages import ALL_PACKAGES, BOT_PACKAGES, PACKAGES
+from app.domain.packages import ALL_PACKAGES, BOT_PACKAGES, PACKAGES, get_active_bot_packages
 from app.domain.interactive_messages import list_message,buttons_message,validate_wire
 from .api_co_id import ProviderProblem
 
@@ -81,7 +82,8 @@ def compose(event,state,*,at=None):
             [{'id':identifier(i),'title':title,'description':'Informasi saja; tanpa transaksi'} for i,title in MENU])
     elif phase=='PACKAGES':
         rows=[]
-        catalog_packages = BOT_PACKAGES if (state and state.get('catalog') == 'BOT') or (notice == 'BOT_CATALOG') else PACKAGES
+        use_bot = (state and state.get('catalog') == 'BOT') or (notice == 'BOT_CATALOG') or os.getenv('BICONNECT_CATALOG_MODE', '').upper() == 'BOT'
+        catalog_packages = get_active_bot_packages() if use_bot else PACKAGES
         for p in sorted(catalog_packages,key=lambda p:(p.quota_mb, p.duration_minutes, p.price_idr)):
             duration=f'{p.duration_minutes//1440} hari' if p.duration_minutes>=1440 else f'{p.duration_minutes//60} jam'
             rows.append({'id':identifier(PACKAGE_IDS[p.code]),'title':f'{p.quota_mb//1024} GB / {duration}',
@@ -90,7 +92,7 @@ def compose(event,state,*,at=None):
         wire=list_message(title_hdr,rows,'Pilih Paket')
     elif phase=='DETAIL':
         p=next((p for p in ALL_PACKAGES if p.code==code),None)
-        if p is None:raise ProviderProblem('PACKAGE_UNAVAILABLE')
+        if p is None or ((state and state.get('catalog') == 'BOT') and p not in BOT_PACKAGES):raise ProviderProblem('PACKAGE_UNAVAILABLE')
         duration=f'{p.duration_minutes//1440} hari' if p.duration_minutes>=1440 else f'{p.duration_minutes//60} jam'
         body=f'{p.code}: {p.quota_mb//1024} GB / {duration} / Rp{p.price_idr:,} / {p.max_devices} perangkat / 5 Mbps.'.replace(',','.')
         body+=' Informasi saja; pembelian tidak aktif.'+(' Profil MOCK ONLY; Ruijie LIVE BLOCKED.' if p.mock_only else '')

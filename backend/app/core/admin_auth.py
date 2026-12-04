@@ -64,7 +64,7 @@ def require_admin(request: Request, credentials: HTTPBasicCredentials | None = D
     config = request.app.state.settings
     if not config.admin_enabled or not config.admin_username or config.admin_password_hash is None:
         raise HTTPException(503, "Admin access is not configured")
-    if config.environment == "production" and request.url.scheme != "https":
+    if config.environment in ("production", "staging") and request.url.scheme != "https":
         raise HTTPException(403, "HTTPS is required for admin access")
     if config.environment == "development" and request.client and request.client.host not in ("127.0.0.1", "::1"):
         raise HTTPException(403, "Development admin access is loopback only")

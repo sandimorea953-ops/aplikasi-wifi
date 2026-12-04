@@ -212,6 +212,21 @@ CREATE TABLE IF NOT EXISTS inbound_wamid_dedup (
     created_at VARCHAR(64) NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS direct_adapter_inbound_events (
+    message_id VARCHAR(160) PRIMARY KEY,
+    customer_phone VARCHAR(32) NOT NULL,
+    payload_hash VARCHAR(64) NOT NULL,
+    status VARCHAR(16) NOT NULL CHECK (status IN ('PROCESSING', 'COMPLETED', 'AMBIGUOUS')),
+    claim_token VARCHAR(64),
+    created_epoch DOUBLE PRECISION NOT NULL,
+    updated_epoch DOUBLE PRECISION NOT NULL,
+    expires_epoch DOUBLE PRECISION NOT NULL,
+    response_json TEXT,
+    error_code VARCHAR(120)
+);
+CREATE INDEX IF NOT EXISTS ix_direct_adapter_inbound_expiry
+    ON direct_adapter_inbound_events (expires_epoch);
+
 CREATE TABLE IF NOT EXISTS worker_heartbeats (
     worker_name VARCHAR(64) PRIMARY KEY,
     status VARCHAR(32) NOT NULL,
@@ -222,6 +237,14 @@ CREATE TABLE IF NOT EXISTS worker_heartbeats (
     consecutive_errors INTEGER NOT NULL DEFAULT 0,
     last_error TEXT
 );
+
+CREATE TABLE IF NOT EXISTS order_retrieval_tokens (
+    order_id VARCHAR(64) PRIMARY KEY,
+    retrieval_token VARCHAR(128) NOT NULL,
+    expires_at VARCHAR(64) NOT NULL,
+    created_at VARCHAR(64) NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_retrieval_tokens_token ON order_retrieval_tokens (retrieval_token);
 """
 
 
@@ -243,7 +266,8 @@ def verify_sqlite_source() -> dict:
         "reminders_sent_ledger",
         "customer_sessions", "real_voucher_inventory", "inventory_audit_ledger",
         "notification_outbox", "voucher_renewal_queue", "refund_audit_ledger",
-        "inbound_wamid_dedup", "worker_heartbeats",
+        "inbound_wamid_dedup", "direct_adapter_inbound_events",
+        "worker_heartbeats", "order_retrieval_tokens",
     ]
     for table in tables:
         try:

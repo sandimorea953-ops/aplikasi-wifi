@@ -34,6 +34,7 @@ class TestMetaWhatsAppE2E(unittest.TestCase):
         self.verify_token = "biconnect-meta-verify-token-secure"
         self.settings = Settings(
             environment="test",
+            stop_sale_enabled=False,
             meta_provider_mode="PILOT",
             meta_app_secret=self.app_secret,
             meta_verify_token=self.verify_token,

@@ -23,6 +23,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 API_HOSTNAME = "api.biconnect.click"
 ADMIN_HOSTNAME = "admin.biconnect.click"
+STAGING_WEBHOOK_HOSTNAME = "staging-wa.biconnect.internal"
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1", "[::1]"})
 
 _HOST_VALUE_RE = re.compile(
@@ -260,7 +261,11 @@ class OriginBoundaryMiddleware:
             if norm_path != "/admin" and not norm_path.startswith("/admin/"):
                 await _send_json_error(send, 404, "Not found", head_only=head_only)
                 return
-        elif self.environment == "production":
+        elif canonical_host == STAGING_WEBHOOK_HOSTNAME and self.environment == "staging":
+            if not (norm_path == "/health" or norm_path.startswith("/webhooks/staging/")):
+                await _send_json_error(send, 404, "Not found", head_only=head_only)
+                return
+        elif self.environment in ("production", "staging"):
             is_trusted_testclient = canonical_host == "testserver" and client_host == "testclient" and not has_proxy_or_edge
             is_trusted_loopback = (
                 canonical_host in _LOOPBACK_HOSTS

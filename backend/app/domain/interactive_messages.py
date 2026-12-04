@@ -73,6 +73,18 @@ class ViewResponse(Strict):
 
 def validate_wire(payload):return WIRE.validate_python(payload).model_dump(exclude_none=True)
 
+def _attach_header_footer_and_validate(
+    msg: dict,
+    header: str | None,
+    footer: str | None,
+) -> dict:
+    if header:
+        msg['header'] = {'type': 'text', 'text': header}
+    if footer:
+        msg['footer'] = {'text': footer}
+    return validate_wire(msg)
+
+
 def list_message(
     body: str,
     rows: list[dict],
@@ -89,11 +101,27 @@ def list_message(
             'sections': [{'title': section_title, 'rows': rows}],
         },
     }
-    if header:
-        msg['header'] = {'type': 'text', 'text': header}
-    if footer:
-        msg['footer'] = {'text': footer}
-    return validate_wire(msg)
+    return _attach_header_footer_and_validate(msg, header, footer)
+
+
+def grouped_list_message(
+    body: str,
+    sections: list[dict],
+    button: str = 'Lihat Menu',
+    header: str | None = 'BiConnect WiFi',
+    footer: str | None = None,
+):
+    """Validates and builds a multi-section interactive list payload (max 10 rows total)."""
+    msg: dict = {
+        'type': 'list',
+        'body': {'text': body},
+        'action': {
+            'button': button,
+            'sections': sections,
+        },
+    }
+    return _attach_header_footer_and_validate(msg, header, footer)
+
 
 def buttons_message(
     body: str,
@@ -113,8 +141,4 @@ def buttons_message(
         'body': {'text': body},
         'action': {'buttons': formatted_buttons},
     }
-    if header:
-        msg['header'] = {'type': 'text', 'text': header}
-    if footer:
-        msg['footer'] = {'text': footer}
-    return validate_wire(msg)
+    return _attach_header_footer_and_validate(msg, header, footer)

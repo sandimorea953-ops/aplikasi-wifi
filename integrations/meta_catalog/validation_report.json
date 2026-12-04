@@ -1,0 +1,134 @@
+{
+  "generated_at": "2026-12-02T05:28:59.052006+00:00",
+  "valid_local_catalog": true,
+  "item_count": 10,
+  "issues": [],
+  "hosted_image_urls_verified": false,
+  "hosted_image_probe": {
+    "all_reachable": false,
+    "items": {
+      "BOT_8JAM_2GB": {
+        "url": "https://biconnect.click/catalog-assets/images/BOT_8JAM_2GB.png",
+        "http_status": 404,
+        "reachable": false
+      },
+      "BOT_1HARI_5GB": {
+        "url": "https://biconnect.click/catalog-assets/images/BOT_1HARI_5GB.png",
+        "http_status": 404,
+        "reachable": false
+      },
+      "BOT_3HARI_15GB": {
+        "url": "https://biconnect.click/catalog-assets/images/BOT_3HARI_15GB.png",
+        "http_status": 404,
+        "reachable": false
+      },
+      "BOT_7HARI_30GB": {
+        "url": "https://biconnect.click/catalog-assets/images/BOT_7HARI_30GB.png",
+        "http_status": 404,
+        "reachable": false
+      },
+      "BOT_14HARI_50GB": {
+        "url": "https://biconnect.click/catalog-assets/images/BOT_14HARI_50GB.png",
+        "http_status": 404,
+        "reachable": false
+      },
+      "BOT_30HARI_80GB": {
+        "url": "https://biconnect.click/catalog-assets/images/BOT_30HARI_80GB.png",
+        "http_status": 404,
+        "reachable": false
+      },
+      "BOT_30HARI_100GB": {
+        "url": "https://biconnect.click/catalog-assets/images/BOT_30HARI_100GB.png",
+        "http_status": 404,
+        "reachable": false
+      },
+      "BOT_30HARI_150GB_1HP": {
+        "url": "https://biconnect.click/catalog-assets/images/BOT_30HARI_150GB_1HP.png",
+        "http_status": 404,
+        "reachable": false
+      },
+      "BOT_2AKUN_150GB": {
+        "url": "https://biconnect.click/catalog-assets/images/BOT_2AKUN_150GB.png",
+        "http_status": 404,
+        "reachable": false
+      },
+      "BOT_3AKUN_200GB": {
+        "url": "https://biconnect.click/catalog-assets/images/BOT_3AKUN_200GB.png",
+        "http_status": 404,
+        "reachable": false
+      }
+    }
+  },
+  "items": {
+    "BOT_8JAM_2GB": {
+      "price_idr": 5000,
+      "local_png_ready": true,
+      "local_svg_ready": true,
+      "png_sha256": "fcf3cddf7c0f4ffcac76487eefcd4ec3e666c59846af1012b9e86c2cdc61a41d",
+      "issues": []
+    },
+    "BOT_1HARI_5GB": {
+      "price_idr": 10000,
+      "local_png_ready": true,
+      "local_svg_ready": true,
+      "png_sha256": "1ef43cd3f58f5081ca54e9da7a4c8d8004d5e0970f81fafba70cb02f71a777b0",
+      "issues": []
+    },
+    "BOT_3HARI_15GB": {
+      "price_idr": 20000,
+      "local_png_ready": true,
+      "local_svg_ready": true,
+      "png_sha256": "dd17cfd045bc043d480b6da5c7d077766a4fad7d2f6c3bf986fefab6f6f19a7c",
+      "issues": []
+    },
+    "BOT_7HARI_30GB": {
+      "price_idr": 30000,
+      "local_png_ready": true,
+      "local_svg_ready": true,
+      "png_sha256": "021a77796a95015eaf3479238be9f11bd9dd8a2ca9d11967de57aa84bb36ee99",
+      "issues": []
+    },
+    "BOT_14HARI_50GB": {
+      "price_idr": 50000,
+      "local_png_ready": true,
+      "local_svg_ready": true,
+      "png_sha256": "02d7c465b7b10829dc9f6b6ef879ab2f0412de8442da7683403dd29685e79ecd",
+      "issues": []
+    },
+    "BOT_30HARI_80GB": {
+      "price_idr": 80000,
+      "local_png_ready": true,
+      "local_svg_ready": true,
+      "png_sha256": "5a649ddba9ffb6b6c7f0ed4ab25b9a34aaad3a3ef3c09f6ca573e2223192d6a1",
+      "issues": []
+    },
+    "BOT_30HARI_100GB": {
+      "price_idr": 100000,
+      "local_png_ready": true,
+      "local_svg_ready": true,
+      "png_sha256": "2f633662a8f6d2a0525a2982e6a061b2bcef2cfc20ea918c142da3706a3bc0a4",
+      "issues": []
+    },
+    "BOT_30HARI_150GB_1HP": {
+      "price_idr": 135000,
+      "local_png_ready": true,
+      "local_svg_ready": true,
+      "png_sha256": "13a9b3c326101f2caeede301400953238348b2fa64c508577ebda2700998ce17",
+      "issues": []
+    },
+    "BOT_2AKUN_150GB": {
+      "price_idr": 150000,
+      "local_png_ready": true,
+      "local_svg_ready": true,
+      "png_sha256": "747581c6000f285f3387b10915ee47f34b2d5f4edfa116285231e907d26f0c1f",
+      "issues": []
+    },
+    "BOT_3AKUN_200GB": {
+      "price_idr": 200000,
+      "local_png_ready": true,
+      "local_svg_ready": true,
+      "png_sha256": "562a3fa908fec0febb2b7526da30622aceacefbc0869e2cffdccaabd3a36ac03",
+      "issues": []
+    }
+  }
+}

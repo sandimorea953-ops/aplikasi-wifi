@@ -1,0 +1,46 @@
+[Unit]
+Description=BiConnect isolated API.CO.ID diagnostic webhook capture
+After=network.target
+ConditionPathExists=/etc/biconnect/api-co-id-capture.secret
+
+[Service]
+Type=simple
+User=biconnect
+Group=biconnect
+WorkingDirectory=/opt/biconnect/diagnostics/m15-2-capture
+RuntimeDirectory=biconnect-api-co-id-capture
+RuntimeDirectoryMode=0700
+LoadCredential=webhook_secret:/etc/biconnect/api-co-id-capture.secret
+Environment=BICONNECT_CAPTURE_ENABLED=true
+Environment=BICONNECT_CAPTURE_WEBHOOK_SECRET_FILE=%d/webhook_secret
+Environment=BICONNECT_CAPTURE_ALLOWED_RECIPIENT=62895618314660
+Environment=BICONNECT_CAPTURE_STORAGE_PATH=/run/biconnect-api-co-id-capture/captures.json
+Environment=BICONNECT_CAPTURE_TTL_SECONDS=900
+ExecStart=/opt/biconnect/venv/bin/python /opt/biconnect/diagnostics/m15-2-capture/api_co_id_webhook_capture.py
+Restart=on-failure
+RestartSec=3
+TimeoutStartSec=15
+TimeoutStopSec=10
+KillMode=mixed
+LimitNOFILE=1024
+MemoryMax=128M
+CPUQuota=25%
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+IPAddressDeny=any
+IPAddressAllow=localhost
+ReadWritePaths=/run/biconnect-api-co-id-capture
+
+[Install]
+WantedBy=multi-user.target

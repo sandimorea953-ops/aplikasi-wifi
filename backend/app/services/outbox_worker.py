@@ -89,13 +89,66 @@ class BiConnectOutboxWorker:
         store: CustomerDataStore | None = None,
         sender_fn: Callable[[str, str], tuple[bool, str | None]] | None = None,
         max_retries: int = 5,
+        direct_adapter_client: Any | None = None,
     ):
         self.settings = settings or get_settings()
         self.store = store or get_customer_store()
         self._custom_sender = sender_fn
         self.max_retries = max_retries
+        self._direct_adapter_client = direct_adapter_client
         self._consecutive_errors = 0
         self._last_error: str | None = None
+
+    def _send_via_direct_adapter(
+        self,
+        outbox_id: str,
+        notif_type: str,
+        clean_phone: str,
+        payload: dict[str, Any],
+    ) -> tuple[bool, str | None]:
+        from app.integrations.whatsapp.direct_adapter_client import (
+            DirectAdapterClient,
+            DirectAdapterError,
+            UnverifiedPaymentBypassError,
+        )
+
+        client = self._direct_adapter_client or DirectAdapterClient(settings=self.settings)
+        if notif_type == "VOUCHER_ISSUED" and payload.get("order_id"):
+            order = self.store.get_order(str(payload["order_id"]))
+            voucher = self.store.get_voucher_by_order_id(str(payload["order_id"]))
+            if not order or not voucher:
+                return False, "ORDER_OR_VOUCHER_NOT_FOUND"
+            try:
+                client.deliver_voucher_notification(order, voucher, store=self.store)
+                return True, None
+            except UnverifiedPaymentBypassError:
+                return False, "UNVERIFIED_PAYMENT_BLOCKED"
+            except DirectAdapterError as exc:
+                return False, f"DIRECT_ADAPTER_ERROR_{type(exc).__name__}"
+            except Exception as exc:
+                return False, f"NETWORK_ERROR_{type(exc).__name__}"
+
+        # Non-voucher / general / reminder notification via signed direct adapter outbound
+        import json
+
+        text = format_outbox_message(notif_type, payload)
+        req_payload = {
+            "idempotency_key": f"OUTBOX-{outbox_id}",
+            "recipient": clean_phone,
+            "content": text,
+            "message_type": "text",
+            "metadata": {"outbox_id": outbox_id, "notification_type": notif_type},
+        }
+        body_bytes = json.dumps(req_payload, ensure_ascii=False).encode("utf-8")
+        headers = client._sign_headers(body_bytes)
+        try:
+            with httpx.Client(transport=client._transport, timeout=client.timeout) as http_client:
+                resp = http_client.post(f"{client.base_url}/v1/messages/outbound", headers=headers, content=body_bytes)
+                if resp.status_code == 200:
+                    return True, None
+                return False, f"DIRECT_ADAPTER_HTTP_{resp.status_code}"
+        except Exception as exc:
+            return False, f"NETWORK_ERROR_{type(exc).__name__}"
 
     def _send_via_api_co_id(self, clean_phone: str, text: str) -> tuple[bool, str | None]:
         if self._custom_sender is not None:
@@ -186,8 +239,17 @@ class BiConnectOutboxWorker:
                 stats["failed"] += 1
                 continue
 
-            # In MOCK mode without custom test sender, mark MOCK_SENT cleanly without network call
-            if mode_upper == "MOCK" and self._custom_sender is None:
+            # Route explicitly via Direct Adapter when enabled/injected, respecting MOCK isolation
+            use_direct_adapter = (
+                self._custom_sender is None
+                and (
+                    self._direct_adapter_client is not None
+                    or bool(getattr(self.settings, "direct_adapter_enabled", False))
+                )
+            )
+
+            # In MOCK mode without custom test sender or direct adapter, mark MOCK_SENT cleanly without network call
+            if mode_upper == "MOCK" and self._custom_sender is None and not use_direct_adapter:
                 self.store.mark_notification_mock_sent(outbox_id)
                 stats["mock_sent"] += 1
                 v_masked = mask_voucher_code(payload.get("voucher_code"))
@@ -200,8 +262,11 @@ class BiConnectOutboxWorker:
                 )
                 continue
 
-            text = format_outbox_message(notif_type, payload)
-            ok, err = self._send_via_api_co_id(clean_phone, text)
+            if use_direct_adapter:
+                ok, err = self._send_via_direct_adapter(outbox_id, notif_type, clean_phone, payload)
+            else:
+                text = format_outbox_message(notif_type, payload)
+                ok, err = self._send_via_api_co_id(clean_phone, text)
             if ok:
                 self.store.mark_notification_sent(outbox_id)
                 stats["sent"] += 1

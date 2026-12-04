@@ -271,13 +271,31 @@ def process_meta_webhook(
                 }, corr_id=corr_id)
                 continue
 
-            # Check recipient allowlist (enforced in production & pilot, bypassed in test suite)
-            if settings.environment != "test" and settings.meta_test_recipient_allowlist and msg.sender_e164 not in settings.meta_test_recipient_allowlist:
-                _audit_log("OUTBOUND_DISPATCH", "OUTBOUND_BLOCKED_ALLOWLIST", {
+            # Check recipient allowlist (fail-closed in non-test PILOT mode, or whenever pilot_customer_allowlist is configured)
+            clean_sender = re.sub(r"\D", "", msg.sender_e164 or "")
+            allowlist_digits = [re.sub(r"\D", "", p) for p in (settings.meta_test_recipient_allowlist or []) if re.sub(r"\D", "", p)]
+            pilot_allowlist = [re.sub(r"\D", "", p) for p in (getattr(settings, "pilot_customer_allowlist", None) or []) if re.sub(r"\D", "", p)]
+            if settings.environment != "test":
+                if not allowlist_digits:
+                    _audit_log("OUTBOUND_DISPATCH", "OUTBOUND_BLOCKED_ALLOWLIST_MISSING", {
+                        "wamid_hash": wamid_hash,
+                        "sender": _mask_phone(msg.sender_e164),
+                        "reason": "recipient_allowlist_not_configured",
+                    }, corr_id=corr_id, error_code="ALLOWLIST_MISSING")
+                    continue
+                if clean_sender == "6285121114667" or clean_sender not in allowlist_digits:
+                    _audit_log("OUTBOUND_DISPATCH", "OUTBOUND_BLOCKED_ALLOWLIST", {
+                        "wamid_hash": wamid_hash,
+                        "sender": _mask_phone(msg.sender_e164),
+                        "reason": "recipient_not_in_test_allowlist",
+                    }, corr_id=corr_id, error_code="ALLOWLIST_BLOCKED")
+                    continue
+            if pilot_allowlist and (clean_sender == "6285121114667" or clean_sender not in pilot_allowlist):
+                _audit_log("OUTBOUND_DISPATCH", "OUTBOUND_BLOCKED_PILOT_ALLOWLIST", {
                     "wamid_hash": wamid_hash,
                     "sender": _mask_phone(msg.sender_e164),
-                    "reason": "recipient_not_in_test_allowlist",
-                }, corr_id=corr_id, error_code="ALLOWLIST_BLOCKED")
+                    "reason": "recipient_not_in_pilot_customer_allowlist",
+                }, corr_id=corr_id, error_code="PILOT_ALLOWLIST_BLOCKED")
                 continue
 
             # Hard budget limit: max 3 outbound messages for live pilot (bypassed in test suite)

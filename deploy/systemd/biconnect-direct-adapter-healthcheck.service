@@ -1,0 +1,20 @@
+[Unit]
+Description=Check and recover BiConnect Direct Adapter health
+After=network.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/biconnect-direct-adapter-healthcheck
+User=root
+Group=root
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+ReadWritePaths=/run /var/log
+StandardOutput=journal
+StandardError=journal

@@ -1,0 +1,64 @@
+# ==============================================================================
+# Cloudflare Named Tunnel Reference Configuration for BiConnect Production
+# NOTE: On the live VPS (`cloudflared --no-autoupdate tunnel run --token-file ...`),
+# `biconnect-prod` is REMOTE-MANAGED in the Cloudflare Zero Trust Dashboard.
+# Public Hostname routes MUST be configured in Cloudflare Zero Trust Dashboard;
+# local ingress YAML here is documentation/reference only unless using a local config.yml.
+#
+# Recommended Origins (Both loopback-only on 127.0.0.1, never exposed in UFW):
+#   - Main Website (Edge): https://biconnect.click        (Cloudflare Pages/CDN)
+#   - Public API Proxy   : https://api.biconnect.click    -> http://127.0.0.1:8794 (Nginx API proxy -> 127.0.0.1:8792)
+#                          (Note: FastAPI on 127.0.0.1:8792 is also host-hardened directly as defense-in-depth.)
+#   - Private Admin SPA  : https://admin.biconnect.click  -> http://127.0.0.1:8793 (Nginx Admin SPA -> 127.0.0.1:8792/admin/)
+#
+# Verified Public Webhook & Ingress Paths on api.biconnect.click:
+#   - GET  /health
+#   - GET  /packages
+#   - POST /orders, GET /orders/{uuid} (X-API-Key + STOP_SALE=true returns 503)
+#   - POST /webhooks/api-co-id/native (also /webhooks/api-co-id, /webhook/api-co-id/native; POST HMAC-SHA256 only)
+#   - GET/POST /webhooks/meta (Meta verify_token / X-Hub-Signature-256)
+#   - POST /api/v1/payments/doku/notify (also /checkout/notifications, /doku/webhook, /doku/notify)
+#   - POST /api/v1/payments/doku/snap-va/notify (also /doku/va/notifications)
+#   - POST /payments/midtrans/webhook, GET/POST /payments/orders/{uuid}/qris
+#   - POST /network-ai/telemetry/report (HMAC/Bearer authenticated per-agent probe)
+#
+# Blocked from Public api.biconnect.click (Fail-Closed HTTP 404 at Nginx :8794 AND FastAPI :8792):
+#   - /admin, /admin/*, /api/admin*
+#   - /docs*, /redoc*, /openapi.json, /payments/docs*, /doku/docs*, /ruijie/docs*
+#   - /ready (loopback healthcheck.sh only), GET /webhooks/api-co-id*
+#   - /bot/*, /ruijie/*, /doku/mock/*, /doku/sandbox/*, /debug*, /metrics*, /internal*, /config*
+#
+# CRITICAL SECURITY NOTES:
+#   - Do NOT attach Cloudflare Access login gate to api.biconnect.click webhook paths,
+#     otherwise DOKU and API.CO.ID server-to-server callbacks will receive 302/403!
+#   - Protect admin.biconnect.click with Cloudflare Zero Trust Access (Email/OTP/MFA).
+#   - Add Cloudflare Edge WAF Custom Rule blocking `http.host eq "api.biconnect.click"` on
+#     `/admin*`, `/docs*`, `/redoc*`, `/openapi.json`, `/ready`, `/bot*`, `/ruijie*`, `/internal*`, `/debug*`, `/metrics*`.
+# ==============================================================================
+
+tunnel: <TUNNEL_UUID_HERE>
+credentials-file: /etc/cloudflared/<TUNNEL_UUID_HERE>.json
+
+ingress:
+  # Defense-in-depth: never expose /admin, docs, /ready, or simulators via API tunnel route
+  - hostname: api.biconnect.click
+    path: ^/(admin|api/admin|docs|redoc|openapi\.json|ready|bot|ruijie|doku/mock|debug|metrics|internal|config)(/.*)?$
+    service: http_status:404
+
+  # Primary Public API & Webhooks (Nginx API Reverse Proxy on 127.0.0.1:8794 -> FastAPI 127.0.0.1:8792)
+  - hostname: api.biconnect.click
+    service: http://127.0.0.1:8794
+    originRequest:
+      connectTimeout: 10s
+      httpHostHeader: api.biconnect.click
+      noTLSVerify: false
+
+  # Separately Protected Admin Dashboard Origin (Nginx static SPA + /api/admin proxy on 127.0.0.1:8793)
+  - hostname: admin.biconnect.click
+    service: http://127.0.0.1:8793
+    originRequest:
+      connectTimeout: 10s
+      httpHostHeader: admin.biconnect.click
+      noTLSVerify: false
+
+  - service: http_status:404

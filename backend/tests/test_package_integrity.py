@@ -32,9 +32,11 @@ from app.services.customer_router import CustomerSessionRouter
 
 class PackageIntegrityTestSuite(unittest.TestCase):
     def setUp(self):
+        from app.core.config import Settings
         self.store = get_customer_store()
         self.store.clear_all()
         self.phone_test = "62895618314660"
+        self._test_settings = Settings(_env_file=None, environment="test", stop_sale_enabled=False)
 
     def tearDown(self):
         self.store.clear_all()
@@ -55,7 +57,7 @@ class PackageIntegrityTestSuite(unittest.TestCase):
         ]
 
         for code, price, quota_mb, duration_min, max_devices in expected_matrix:
-            router = CustomerSessionRouter(recipient=f"62899{code[:4].lower()}", store=self.store)
+            router = CustomerSessionRouter(recipient=f"62899{code[:4].lower()}", store=self.store, settings=self._test_settings)
             pkg = get_package_by_code(code)
             self.assertIsNotNone(pkg, f"Package {code} not found")
             self.assertEqual(pkg.price_idr, price)
@@ -96,7 +98,7 @@ class PackageIntegrityTestSuite(unittest.TestCase):
 
     def test_02_select_190GB_then_confirm_must_never_issue_2GB(self):
         """CRITICAL TEST P0: Selecting 190 GB after earlier 2 GB session MUST NEVER issue 2 GB."""
-        router = CustomerSessionRouter(recipient=self.phone_test, store=self.store)
+        router = CustomerSessionRouter(recipient=self.phone_test, store=self.store, settings=self._test_settings)
 
         # Step 1: Customer previously tested 2 GB package
         router.process(text="2gb", selected_id="pkg_8jam_2gb")
@@ -166,7 +168,7 @@ class PackageIntegrityTestSuite(unittest.TestCase):
 
     def test_05_stale_session_package_must_not_override_current_order(self):
         """Test that changing package choice completely supersedes the earlier selection."""
-        router = CustomerSessionRouter(recipient=self.phone_test, store=self.store)
+        router = CustomerSessionRouter(recipient=self.phone_test, store=self.store, settings=self._test_settings)
 
         # First stage 5 GB
         router.process(text="5gb", selected_id="pkg_1hari_5gb")
@@ -182,8 +184,8 @@ class PackageIntegrityTestSuite(unittest.TestCase):
 
     def test_06_concurrent_customer_sessions_must_not_share_package(self):
         """Test that two simultaneous customers never leak or cross-contaminate package choices."""
-        router_a = CustomerSessionRouter(recipient="628111111111", store=self.store)
-        router_b = CustomerSessionRouter(recipient="628222222222", store=self.store)
+        router_a = CustomerSessionRouter(recipient="628111111111", store=self.store, settings=self._test_settings)
+        router_b = CustomerSessionRouter(recipient="628222222222", store=self.store, settings=self._test_settings)
 
         # Customer A picks 25 GB
         router_a.process(text="25gb", selected_id="pkg_7hari_25gb")

@@ -54,7 +54,7 @@ class OrderTests(unittest.TestCase):
             command.upgrade(config, "head")
         self.factory = sessionmaker(self.engine, expire_on_commit=False)
         self.key = "test-key-" + "a" * 40
-        self.settings = Settings(_env_file=None, order_api_key=self.key, database_url=None)
+        self.settings = Settings(_env_file=None, environment="test", stop_sale_enabled=False, order_api_key=self.key, database_url=None)
         self.client = self.make_client()
         self.payload = {"whatsapp_number": "081234567890", "package_code": "8JAM_2GB"}
         self.headers = {"X-API-Key": self.key, "Idempotency-Key": "order-test-1"}
@@ -105,7 +105,7 @@ class OrderTests(unittest.TestCase):
         self.assertEqual(self.client.get("/orders/" + order_id).status_code, 401)
         self.assertEqual(self.client.patch("/orders/" + order_id, json={"status": "PAID"}, headers=self.headers).status_code, 405)
         self.assertEqual(self.client.get("/orders/" + str(uuid.uuid4()), headers=self.headers).status_code, 404)
-        other = create_app(Settings(_env_file=None, database_url=None, order_api_key="b" * 40))
+        other = create_app(Settings(_env_file=None, environment="test", stop_sale_enabled=False, database_url=None, order_api_key="b" * 40))
         other.state.session_factory = self.factory
         client = TestClient(other)
         headers = {**self.headers, "X-API-Key": "b" * 40}
@@ -156,7 +156,7 @@ class OrderTests(unittest.TestCase):
                 session.commit()
 
     def test_missing_database_fails_closed(self):
-        app = create_app(Settings(_env_file=None, order_api_key=self.key, database_url=None))
+        app = create_app(Settings(_env_file=None, environment="test", stop_sale_enabled=False, order_api_key=self.key, database_url=None))
         client = TestClient(app)
         self.assertEqual(client.get("/health").status_code, 200)
         self.assertEqual(client.post("/orders", json=self.payload, headers=self.headers).status_code, 503)
